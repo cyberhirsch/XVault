@@ -18,9 +18,7 @@ import java.security.spec.PKCS8EncodedKeySpec
 import javax.crypto.Cipher
 import javax.crypto.KeyAgreement
 import javax.crypto.Mac
-import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
-import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
 /** Constants of vault format v1 — must match SPEC.md and the Windows app. */
@@ -48,14 +46,27 @@ object Crypto {
 
     fun random(n: Int) = ByteArray(n).also { rng.nextBytes(it) }
 
+    /**
+     * PBKDF2-HMAC-SHA256 over the UTF-8 password. Hand-rolled on top of the platform HMAC (native on Android)
+     * because Android's "PBKDF2WithHmacSHA256" runs in Java and needs tens of seconds for 600 000 rounds.
+     * Output is identical to the standard algorithm (and to .NET's Rfc2898DeriveBytes.Pbkdf2).
+     */
     fun kek(password: String, salt: ByteArray, iterations: Int): ByteArray {
-        // PBKDF2WithHmacSHA256 encodes the password as UTF-8 on both the JVM and Android.
-        val spec = PBEKeySpec(password.toCharArray(), salt, iterations, Fmt.KEY_LEN * 8)
-        try {
-            return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
-        } finally {
-            spec.clearPassword()
+        val pw = password.toByteArray(Charsets.UTF_8)
+        // HMAC keys may not be empty in some providers; an empty password is never accepted by the UI anyway.
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(if (pw.isEmpty()) ByteArray(1) else pw, "HmacSHA256"))
+        pw.fill(0)
+        mac.update(salt)
+        mac.update(byteArrayOf(0, 0, 0, 1))
+        var u = mac.doFinal()
+        val t = u.copyOf()
+        for (i in 1 until iterations) {
+            u = mac.doFinal(u)
+            for (j in t.indices) t[j] = (t[j].toInt() xor u[j].toInt()).toByte()
         }
+        u.fill(0)
+        return t
     }
 
     /** AES-256-GCM; returns ciphertext followed by the 16-byte tag (same layout as .NET). */

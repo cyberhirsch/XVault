@@ -215,6 +215,7 @@ private fun SetupScreen() {
         if (error.isNotEmpty()) Text(error, color = Danger, modifier = Modifier.padding(top = 8.dp))
         Spacer(Modifier.height(16.dp))
         Button(onClick = ::create, enabled = !busy) { Text(if (busy) "Creating…" else "Create vault") }
+        if (busy) CircularProgressIndicator(Modifier.padding(top = 12.dp).size(22.dp), strokeWidth = 2.dp)
     }
 }
 
@@ -237,7 +238,9 @@ private fun LockScreen(activity: MainActivity) {
         if (pw.isEmpty() || busy) return
         busy = true
         scope.launch {
+            val t0 = System.currentTimeMillis()
             val ok = withContext(Dispatchers.Default) { AppState.vault!!.unlock(pw) }
+            android.util.Log.i("XVault", "password check took ${System.currentTimeMillis() - t0} ms, ok=$ok")
             pw = ""
             busy = false
             if (ok) AppState.bump() else error = "Wrong password."
@@ -254,6 +257,10 @@ private fun LockScreen(activity: MainActivity) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Button(onClick = ::unlock, enabled = !busy) { Text(if (busy) "Unlocking…" else "Unlock") }
             if (Biometrics.enabled) OutlinedButton(onClick = ::bio, enabled = !busy) { Text("Use fingerprint") }
+        }
+        if (busy) Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            Text("  Checking password…", color = Dim, fontSize = 13.sp)
         }
         if (status.isNotEmpty()) Text(status, color = Dim, fontSize = 12.sp, modifier = Modifier.padding(top = 24.dp))
     }
