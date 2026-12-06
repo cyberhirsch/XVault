@@ -21,6 +21,7 @@ import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -173,6 +174,14 @@ private fun PasswordField(value: String, onChange: (String) -> Unit, label: Stri
     )
 }
 
+/** Centers its content but keeps it above the keyboard and system bars, scrolling if space runs out. */
+@Composable
+private fun KeyboardSafe(content: @Composable ColumnScope.() -> Unit) {
+    Box(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
+        Column(Modifier.align(Alignment.Center).fillMaxWidth().verticalScroll(rememberScrollState()).padding(28.dp), content = content)
+    }
+}
+
 @Composable
 private fun SetupScreen() {
     var p1 by remember { mutableStateOf("") }
@@ -193,7 +202,7 @@ private fun SetupScreen() {
             catch (e: Exception) { error = e.message ?: "failed"; busy = false }
         }
     }
-    Column(Modifier.fillMaxSize().padding(28.dp), verticalArrangement = Arrangement.Center) {
+    KeyboardSafe {
         Text("Create your vault", fontSize = 26.sp, color = Color.White)
         Spacer(Modifier.height(8.dp))
         Text("Photos, videos, audio and documents you put into your inbox folder are encrypted into this vault and the originals are deleted — even while the vault is locked. " +
@@ -225,7 +234,7 @@ private fun LockScreen() {
             if (ok) AppState.bump() else error = "Wrong password."
         }
     }
-    Column(Modifier.fillMaxSize().padding(28.dp), verticalArrangement = Arrangement.Center) {
+    KeyboardSafe {
         Text("XVault is locked", fontSize = 26.sp, color = Color.White)
         Spacer(Modifier.height(6.dp))
         Text("The inbox is still encrypted while locked.", color = Dim)
