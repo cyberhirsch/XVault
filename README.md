@@ -41,6 +41,7 @@ Signing: every build, local and CI, uses the same key, or Android refuses the up
 
 - First start: password, then *Choose inbox folder* (e.g. `Download/XVault Inbox`). Android only allows deleting the originals in a folder you grant this way.
 - The inbox is checked when the app opens and every 15 minutes in the background (Android's minimum), locked or not; *⋮ → Check inbox now* forces it.
+- Fingerprint/face unlock (offered after the first unlock, toggle in ⋮): the vault key is sealed by a hardware-keystore key that needs a strong biometric. Enrolling a new fingerprint turns it off; the password always works.
 - Screenshots and the recent-apps preview are blocked; the app locks when you leave it (toggle in ⋮).
 - Bottom bar: **Photos, Videos, Audio, Docs, Notes.** Inbox accepts audio (mp3, m4a, flac, wav, ogg, opus, …) and documents (pdf, txt, md, csv, json, docx, xlsx, pptx, odt, epub, …).
 - Photos and videos open in a full-screen feed: swipe up for the next, down for the previous; the next two videos are buffered in the background. Double-tap likes or unlikes (♥, stored encrypted in `likes.xvi`); *♡ All / ♥ Liked* in the top bar filters the gallery. Tap pauses a video.
