@@ -49,7 +49,12 @@ object AppState {
     }
 
     fun createVault(password: String) {
-        vault = Vault.create(vaultDir, password)
+        // A vault already on disk (an earlier attempt that finished late) is opened, never overwritten.
+        vault = if (Vault.exists(vaultDir)) {
+            Vault.open(vaultDir).also {
+                if (!it.unlock(password)) throw IllegalStateException("A vault already exists. Restart XVault and unlock it with its password.")
+            }
+        } else Vault.create(vaultDir, password)
         bump()
     }
 
@@ -67,6 +72,10 @@ object AppState {
     var inboxUri: Uri?
         get() = prefs.getString("inbox", null)?.let(Uri::parse)
         set(v) { prefs.edit().putString("inbox", v?.toString()).apply() }
+
+    var bioOffered: Boolean
+        get() = prefs.getBoolean("bioOffered", false)
+        set(v) { prefs.edit().putBoolean("bioOffered", v).apply() }
 
     var autoLockOnLeave: Boolean
         get() = prefs.getBoolean("autoLockOnLeave", true)

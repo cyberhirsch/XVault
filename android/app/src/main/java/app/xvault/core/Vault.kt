@@ -39,6 +39,22 @@ class Vault private constructor(val root: File, private var json: JSONObject) {
 
     fun lock() = synchronized(lock) { priv = null }
 
+    /** PKCS#8 of the private key, for biometric storage. Requires unlocked. Caller zeroes it. */
+    fun exportPrivateKey(): ByteArray = (priv ?: throw IllegalStateException("locked")).encoded
+
+    /** Unlocks with a stored private key; checks that it belongs to this vault first. */
+    fun unlockWithPrivateKey(pkcs8: ByteArray): Boolean = try {
+        val k = Crypto.importPkcs8(pkcs8)
+        val eph = Crypto.newKeyPair()
+        val ephPub = Crypto.exportPoint(eph.public)
+        val a = Crypto.wrapKey(eph.private, publicKey, ephPub, publicKey)
+        val b = Crypto.wrapKey(k, ephPub, ephPub, publicKey)
+        val match = a.contentEquals(b)
+        a.fill(0); b.fill(0)
+        if (match) synchronized(lock) { priv = k }
+        match
+    } catch (e: Exception) { false }
+
     fun changePassword(newPassword: String) {
         val k = priv ?: throw IllegalStateException("locked")
         setPrivateKey(json, k.encoded, newPassword, Fmt.PBKDF2_ITERATIONS)

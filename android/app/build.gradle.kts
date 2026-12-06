@@ -76,6 +76,7 @@ dependencies {
     implementation(libs.media3.ui)
     implementation(libs.androidx.work)
     implementation(libs.androidx.documentfile)
+    implementation(libs.androidx.biometric)
 
     testImplementation(libs.junit)
     testImplementation(libs.org.json)

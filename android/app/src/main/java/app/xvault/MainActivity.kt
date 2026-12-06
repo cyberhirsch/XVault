@@ -7,7 +7,7 @@ import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Bundle
 import android.view.WindowManager
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -71,7 +71,7 @@ internal val Surface = Color(0xFF151517)
 internal val Dim = Color(0xFF8A8A92)
 internal val Danger = Color(0xFFFF7A7A)
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     /** Set while a system picker is open, so leaving for it does not lock the vault. */
     var pickingFolder = false
 
@@ -104,7 +104,7 @@ private fun Root(activity: MainActivity) {
     val vault = AppState.vault
     when {
         vault == null -> SetupScreen()
-        !vault.isUnlocked -> LockScreen()
+        !vault.isUnlocked -> LockScreen(activity)
         else -> GalleryScreen(activity, version)
     }
     UpdateDialog(activity)
@@ -190,6 +190,7 @@ private fun SetupScreen() {
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     fun create() {
+        if (busy) return // the keyboard's Done key and the button must not start two creates
         error = when {
             p1.length < 8 -> "Use at least 8 characters."
             p1 != p2 -> "The passwords do not match."
@@ -218,12 +219,20 @@ private fun SetupScreen() {
 }
 
 @Composable
-private fun LockScreen() {
+private fun LockScreen(activity: MainActivity) {
     var pw by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val status by AppState.status.collectAsState()
+    fun bio() {
+        if (busy) return
+        Biometrics.unlock(activity, AppState.vault!!) { ok, msg ->
+            if (ok) AppState.bump() else if (msg != null) error = msg
+        }
+    }
+    // Ask for the fingerprint straight away when the lock screen opens.
+    LaunchedEffect(Unit) { if (Biometrics.enabled) bio() }
     fun unlock() {
         if (pw.isEmpty() || busy) return
         busy = true
@@ -242,7 +251,10 @@ private fun LockScreen() {
         PasswordField(pw, { pw = it; error = "" }, "Password") { unlock() }
         if (error.isNotEmpty()) Text(error, color = Danger, modifier = Modifier.padding(top = 8.dp))
         Spacer(Modifier.height(16.dp))
-        Button(onClick = ::unlock, enabled = !busy) { Text(if (busy) "Unlocking…" else "Unlock") }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(onClick = ::unlock, enabled = !busy) { Text(if (busy) "Unlocking…" else "Unlock") }
+            if (Biometrics.enabled) OutlinedButton(onClick = ::bio, enabled = !busy) { Text("Use fingerprint") }
+        }
         if (status.isNotEmpty()) Text(status, color = Dim, fontSize = 12.sp, modifier = Modifier.padding(top = 24.dp))
     }
 }
@@ -363,6 +375,15 @@ private fun GalleryScreen(activity: MainActivity, version: Int) {
                             DropdownMenuItem({ Text("Choose inbox folder") }, { menu = false; pickInbox() })
                             DropdownMenuItem({ Text("Check inbox now") }, { menu = false; AppState.ingestNow() })
                             DropdownMenuItem({ Text("Change password") }, { menu = false; changePw = true })
+                            if (Biometrics.available(ctx) || Biometrics.enabled) DropdownMenuItem(
+                                { Text((if (Biometrics.enabled) "✓ " else "") + "Unlock with fingerprint") },
+                                {
+                                    menu = false
+                                    if (Biometrics.enabled) { Biometrics.disable(); AppState.status.value = "Biometric unlock turned off." }
+                                    else Biometrics.enable(activity, vault) { err ->
+                                        AppState.status.value = if (err == null) "Biometric unlock is on." else "Biometric unlock not turned on: $err"
+                                    }
+                                })
                             DropdownMenuItem({ Text("Check for updates (build ${BuildConfig.VERSION_CODE})") }, {
                                 menu = false
                                 scope.launch {
@@ -463,6 +484,23 @@ private fun GalleryScreen(activity: MainActivity, version: Int) {
         )
     }
     if (changePw) ChangePasswordDialog { changePw = false }
+
+    // One-time offer of biometric unlock.
+    var offerBio by remember { mutableStateOf(Biometrics.available(ctx) && !Biometrics.enabled && !AppState.bioOffered) }
+    if (offerBio) AlertDialog(
+        onDismissRequest = { offerBio = false; AppState.bioOffered = true },
+        title = { Text("Unlock with fingerprint?") },
+        text = { Text("Open XVault with your fingerprint instead of typing the password. The password keeps working; turn this off any time in ⋮.") },
+        confirmButton = {
+            TextButton(onClick = {
+                offerBio = false; AppState.bioOffered = true
+                Biometrics.enable(activity, vault) { err ->
+                    AppState.status.value = if (err == null) "Biometric unlock is on." else "Biometric unlock not turned on: $err"
+                }
+            }) { Text("Turn on") }
+        },
+        dismissButton = { TextButton(onClick = { offerBio = false; AppState.bioOffered = true }) { Text("Not now") } },
+    )
 }
 
 @Composable
