@@ -1,0 +1,166 @@
+<Window x:Class="XVault.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="XVault" Width="1180" Height="780" MinWidth="640" MinHeight="420"
+        Background="{StaticResource Bg}" WindowStartupLocation="CenterScreen">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <Border Background="{StaticResource Surface}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="14,10">
+            <DockPanel LastChildFill="False">
+                <TextBlock DockPanel.Dock="Left" Text="XVault" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,18,0"/>
+                <StackPanel x:Name="Filters" DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                    <RadioButton x:Name="FAll" Content="All" IsChecked="True" Checked="Filter_Changed"/>
+                    <RadioButton x:Name="FPhotos" Content="Photos" Checked="Filter_Changed"/>
+                    <RadioButton x:Name="FVideos" Content="Videos" Checked="Filter_Changed"/>
+                    <TextBox x:Name="Search" Width="220" Margin="14,0,0,0" TextChanged="Filter_Changed" ToolTip="Search by file name"/>
+                </StackPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <Button x:Name="BtnInbox" Content="Open inbox" Click="Inbox_Click"/>
+                    <Button x:Name="BtnSettings" Content="Settings" Click="Settings_Click"/>
+                    <Button x:Name="BtnLock" Content="Lock" Click="Lock_Click"/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Gallery -->
+        <ListBox x:Name="Gallery" Grid.Row="1" Background="{StaticResource Bg}" BorderThickness="0" Padding="8"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" SelectionMode="Extended"
+                 MouseDoubleClick="Gallery_DoubleClick" KeyDown="Gallery_KeyDown">
+            <ListBox.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <WrapPanel/>
+                </ItemsPanelTemplate>
+            </ListBox.ItemsPanel>
+            <ListBox.ItemContainerStyle>
+                <Style TargetType="ListBoxItem">
+                    <Setter Property="Margin" Value="4"/>
+                    <Setter Property="Padding" Value="0"/>
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="ListBoxItem">
+                                <Border x:Name="b" BorderBrush="Transparent" BorderThickness="2" CornerRadius="4">
+                                    <ContentPresenter/>
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsSelected" Value="True">
+                                        <Setter TargetName="b" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                                    </Trigger>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="b" Property="Background" Value="{StaticResource Surface2}"/>
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </Style>
+            </ListBox.ItemContainerStyle>
+            <ListBox.ContextMenu>
+                <ContextMenu>
+                    <MenuItem Header="Open" Click="Open_Click"/>
+                    <MenuItem Header="Export decrypted copy…" Click="Export_Click"/>
+                    <Separator/>
+                    <MenuItem Header="Delete from vault" Click="Delete_Click"/>
+                </ContextMenu>
+            </ListBox.ContextMenu>
+            <ListBox.ItemTemplate>
+                <DataTemplate>
+                    <Grid Width="200" Height="200" Background="{StaticResource Surface}" ToolTip="{Binding Tooltip}">
+                        <TextBlock Text="{Binding Placeholder}" Foreground="{StaticResource Dim}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        <Image Source="{Binding Thumb}" Stretch="UniformToFill"/>
+                        <Border VerticalAlignment="Bottom" Background="#C0000000" Padding="6,3">
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Right" Text="▶" Foreground="{StaticResource Accent}" Margin="6,0,0,0"
+                                           Visibility="{Binding VideoBadge}"/>
+                                <TextBlock Text="{Binding Name}" FontSize="11" TextTrimming="CharacterEllipsis"/>
+                            </DockPanel>
+                        </Border>
+                    </Grid>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+
+        <TextBlock x:Name="Empty" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center"
+                   Foreground="{StaticResource Dim}" FontSize="14" Visibility="Collapsed"/>
+
+        <!-- Setup -->
+        <Grid x:Name="SetupPanel" Grid.Row="0" Grid.RowSpan="3" Background="{StaticResource Bg}" Visibility="Collapsed">
+            <StackPanel Width="460" VerticalAlignment="Center">
+                <TextBlock Text="Create your vault" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Dim}" Margin="0,0,0,18"
+                           Text="Photos and videos you put into the inbox folder are encrypted into the vault and the originals are deleted. The inbox keeps working while the vault is locked. There is no password recovery: a forgotten password means the vault cannot be opened."/>
+                <TextBlock Text="Vault folder" Foreground="{StaticResource Dim}" Margin="0,0,0,4"/>
+                <DockPanel Margin="0,0,0,10">
+                    <Button DockPanel.Dock="Right" Content="…" Click="PickVault_Click" Margin="6,0,0,0"/>
+                    <TextBox x:Name="SetupVault"/>
+                </DockPanel>
+                <TextBlock Text="Inbox (watch) folder" Foreground="{StaticResource Dim}" Margin="0,0,0,4"/>
+                <DockPanel Margin="0,0,0,10">
+                    <Button DockPanel.Dock="Right" Content="…" Click="PickInbox_Click" Margin="6,0,0,0"/>
+                    <TextBox x:Name="SetupInbox"/>
+                </DockPanel>
+                <TextBlock Text="Password" Foreground="{StaticResource Dim}" Margin="0,0,0,4"/>
+                <PasswordBox x:Name="SetupPw1" Margin="0,0,0,10"/>
+                <TextBlock Text="Repeat password" Foreground="{StaticResource Dim}" Margin="0,0,0,4"/>
+                <PasswordBox x:Name="SetupPw2" Margin="0,0,0,14" KeyDown="SetupPw_KeyDown"/>
+                <TextBlock x:Name="SetupError" Foreground="{StaticResource Danger}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                <Button x:Name="BtnCreate" Style="{StaticResource Primary}" Content="Create vault" HorizontalAlignment="Left" Margin="0" Click="Create_Click"/>
+            </StackPanel>
+        </Grid>
+
+        <!-- Lock screen -->
+        <Grid x:Name="LockPanel" Grid.Row="0" Grid.RowSpan="3" Background="{StaticResource Bg}" Visibility="Collapsed">
+            <StackPanel Width="340" VerticalAlignment="Center">
+                <TextBlock Text="XVault is locked" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                <TextBlock x:Name="LockInfo" Foreground="{StaticResource Dim}" TextWrapping="Wrap" Margin="0,0,0,16"/>
+                <PasswordBox x:Name="UnlockPw" KeyDown="UnlockPw_KeyDown" Margin="0,0,0,10"/>
+                <TextBlock x:Name="UnlockError" Foreground="{StaticResource Danger}" Margin="0,0,0,10"/>
+                <StackPanel Orientation="Horizontal">
+                    <Button x:Name="BtnUnlock" Style="{StaticResource Primary}" Content="Unlock" Margin="0,0,8,0" Click="Unlock_Click"/>
+                    <Button Content="Open inbox" Click="Inbox_Click"/>
+                </StackPanel>
+            </StackPanel>
+        </Grid>
+
+        <!-- Settings -->
+        <Grid x:Name="SettingsPanel" Grid.Row="1" Background="{StaticResource Bg}" Visibility="Collapsed">
+            <StackPanel Width="520" VerticalAlignment="Center">
+                <TextBlock Text="Settings" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,16"/>
+                <TextBlock Text="Inbox (watch) folder" Foreground="{StaticResource Dim}" Margin="0,0,0,4"/>
+                <DockPanel Margin="0,0,0,12">
+                    <Button DockPanel.Dock="Right" Content="…" Click="PickSettingsInbox_Click" Margin="6,0,0,0"/>
+                    <TextBox x:Name="SetInbox"/>
+                </DockPanel>
+                <TextBlock Text="Vault folder" Foreground="{StaticResource Dim}" Margin="0,0,0,4"/>
+                <TextBox x:Name="SetVault" IsReadOnly="True" Foreground="{StaticResource Dim}" Margin="0,0,0,12"/>
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                    <TextBlock Text="Lock after" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                    <TextBox x:Name="SetAutoLock" Width="50"/>
+                    <TextBlock Text="minutes without input (0 = never)" VerticalAlignment="Center" Foreground="{StaticResource Dim}" Margin="8,0,0,0"/>
+                </StackPanel>
+                <CheckBox x:Name="SetStartup" Content="Start with Windows (in the tray, watching the inbox)" Margin="0,0,0,18"/>
+                <TextBlock Text="Change password" Foreground="{StaticResource Dim}" Margin="0,0,0,4"/>
+                <PasswordBox x:Name="NewPw1" Margin="0,0,0,6"/>
+                <PasswordBox x:Name="NewPw2" Margin="0,0,0,14"/>
+                <TextBlock x:Name="SettingsError" Foreground="{StaticResource Danger}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                <StackPanel Orientation="Horizontal">
+                    <Button Style="{StaticResource Primary}" Content="Save" Margin="0,0,8,0" Click="SaveSettings_Click"/>
+                    <Button Content="Cancel" Click="CancelSettings_Click"/>
+                </StackPanel>
+            </StackPanel>
+        </Grid>
+
+        <!-- Status -->
+        <Border Grid.Row="2" Background="{StaticResource Surface}" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="14,6">
+            <DockPanel>
+                <TextBlock x:Name="CountText" DockPanel.Dock="Right" Foreground="{StaticResource Dim}" FontSize="12"/>
+                <TextBlock x:Name="StatusText" Foreground="{StaticResource Dim}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+            </DockPanel>
+        </Border>
+    </Grid>
+</Window>

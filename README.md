@@ -1,0 +1,55 @@
+# XVault
+
+Encrypted, serverless media vault and player for Windows and Android. Drop photos and videos into an **inbox folder**; XVault encrypts them into the vault, verifies the copy, and deletes the original. The inbox works while the vault is **locked** — encryption needs only the vault's public key; viewing needs the password. Format: [SPEC.md](SPEC.md).
+
+Each device has its own vault and inbox (no sync). The format is the same on both, so a vault folder copied between devices opens on either.
+
+## Windows (`windows/`)
+
+.NET 8 WPF + LibVLC.
+
+```powershell
+dotnet run --project windows\XVault.App -c Release
+```
+
+```powershell
+dotnet publish windows\XVault.App -c Release -o dist\XVault-win
+```
+
+- First start: choose vault folder, inbox folder (defaults `%USERPROFILE%\XVault\Vault` and `...\Inbox`) and password.
+- Inbox watched recursively; files are taken once their size is unchanged for 2 s and no other program holds them open. Non-media files are left alone. Empty subfolders are removed.
+- Closing the window hides to the tray and locks; the inbox keeps working. Exit from the tray menu. Optional *Start with Windows* (tray only).
+- Auto-lock after N idle minutes (not while a video plays) and on minimize.
+- Viewer: ←/→ previous/next photo or ±10 s in video, PgUp/PgDn previous/next, Space play/pause or next, ↑/↓ volume, F / double-click fullscreen, Esc close.
+- Right-click: *Export decrypted copy…*, *Delete from vault*.
+- Self-test of the format: `dotnet run --project windows\XVault.Check`.
+- `XVAULT_HOME=<dir>` redirects settings and default folders (for testing); a debug log is written there only.
+
+## Android (`android/`)
+
+Kotlin, Compose, Media3 ExoPlayer, WorkManager. minSdk 29.
+
+```powershell
+cd android; .\gradlew.bat assembleDebug
+```
+
+APK: `android/app/build/outputs/apk/debug/app-debug.apk`.
+
+**Updates from GitHub.** Every push to `main` that touches `android/` runs [.github/workflows/android.yml](.github/workflows/android.yml): it builds a signed APK and publishes it as release `android-v<run number>`. On startup the app checks the releases of this repo and offers any newer build (also *⋮ → Check for updates*). The first update asks you to allow XVault to install apps. The vault survives updates.
+
+Signing: every build, local and CI, uses the same key, or Android refuses the update — and the only way out would be an uninstall, which deletes the vault. The key lives in `android/keystore/` (not in git: `xvault.jks` + `keystore.properties`) and in the repo secrets `XVAULT_KEYSTORE_B64`, `XVAULT_KEYSTORE_PASSWORD`, `XVAULT_KEY_ALIAS`. **Back up `android/keystore/`**; losing it means no further updates for installed copies.
+
+- First start: password, then *Choose inbox folder* (e.g. `Download/XVault Inbox`). Android only allows deleting the originals in a folder you grant this way.
+- The inbox is checked when the app opens and every 15 minutes in the background (Android's minimum), locked or not; *⋮ → Check inbox now* forces it.
+- Screenshots and the recent-apps preview are blocked; the app locks when you leave it (toggle in ⋮).
+- Long-press a tile to delete. Swipe in the viewer; double-tap to zoom photos.
+
+## Known limits and risks
+
+- **No password recovery.** Forgotten password = vault lost.
+- **Android: uninstalling the app deletes the vault** (it lives in app-private storage). Cloud backup is disabled on purpose.
+- Deleted originals are ordinary deletes: on HDDs and some USB sticks they stay recoverable with forensic tools until overwritten. On SSDs with TRIM recovery is unlikely but not guaranteed.
+- Files are unencrypted while they sit in the inbox. Windows Explorer may cache thumbnails of them if you browse the inbox in thumbnail view; XVault itself never uses the Windows thumbnail cache.
+- *Export decrypted copy* writes plain files.
+- Android background ingest of very large videos can be cut off by the 10-minute WorkManager limit; the partial blob is discarded and the file is retried next run.
+- HEIC on Windows needs the *HEIF Image Extensions* from the Microsoft Store for thumbnails and viewing.

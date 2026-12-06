@@ -1,0 +1,12 @@
+bin/
+obj/
+dist/
+.vs/
+*.user
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+android/keystore/
+*.jks
