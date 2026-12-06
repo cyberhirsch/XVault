@@ -100,7 +100,8 @@ class MainActivity : FragmentActivity() {
 
 @Composable
 private fun Root(activity: MainActivity) {
-    val version by AppState.version.collectAsState()
+    // Read the version here (not lazily) so this screen redraws when the vault is created, unlocked or locked.
+    val version = AppState.version.collectAsState().value
     val vault = AppState.vault
     when {
         vault == null -> SetupScreen()

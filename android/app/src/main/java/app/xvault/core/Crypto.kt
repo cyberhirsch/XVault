@@ -51,22 +51,10 @@ object Crypto {
      * because Android's "PBKDF2WithHmacSHA256" runs in Java and needs tens of seconds for 600 000 rounds.
      * Output is identical to the standard algorithm (and to .NET's Rfc2898DeriveBytes.Pbkdf2).
      */
+    /** PBKDF2-HMAC-SHA256 over the UTF-8 password; see [Pbkdf2] for why it is hand-written. */
     fun kek(password: String, salt: ByteArray, iterations: Int): ByteArray {
         val pw = password.toByteArray(Charsets.UTF_8)
-        // HMAC keys may not be empty in some providers; an empty password is never accepted by the UI anyway.
-        val mac = Mac.getInstance("HmacSHA256")
-        mac.init(SecretKeySpec(if (pw.isEmpty()) ByteArray(1) else pw, "HmacSHA256"))
-        pw.fill(0)
-        mac.update(salt)
-        mac.update(byteArrayOf(0, 0, 0, 1))
-        var u = mac.doFinal()
-        val t = u.copyOf()
-        for (i in 1 until iterations) {
-            u = mac.doFinal(u)
-            for (j in t.indices) t[j] = (t[j].toInt() xor u[j].toInt()).toByte()
-        }
-        u.fill(0)
-        return t
+        try { return Pbkdf2.derive(pw, salt, iterations) } finally { pw.fill(0) }
     }
 
     /** AES-256-GCM; returns ciphertext followed by the 16-byte tag (same layout as .NET). */
