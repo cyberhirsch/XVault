@@ -42,7 +42,11 @@ Signing: every build, local and CI, uses the same key, or Android refuses the up
 - First start: password, then *Choose inbox folder* (e.g. `Download/XVault Inbox`). Android only allows deleting the originals in a folder you grant this way.
 - The inbox is checked when the app opens and every 15 minutes in the background (Android's minimum), locked or not; *⋮ → Check inbox now* forces it.
 - Screenshots and the recent-apps preview are blocked; the app locks when you leave it (toggle in ⋮).
-- Long-press a tile to delete. Swipe in the viewer; double-tap to zoom photos.
+- Bottom bar: **Photos, Videos, Audio, Docs, Notes.** Inbox accepts audio (mp3, m4a, flac, wav, ogg, opus, …) and documents (pdf, txt, md, csv, json, docx, xlsx, pptx, odt, epub, …).
+- Photos and videos open in a full-screen feed: swipe up for the next, down for the previous; the next two videos are buffered in the background. Double-tap likes or unlikes (♥, stored encrypted in `likes.xvi`); *♡ All / ♥ Liked* in the top bar filters the gallery. Tap pauses a video.
+- The app stays portrait. Landscape photos and videos are shown turned for holding the phone **turned left** (counter-clockwise); on those, swipe sideways — "up" as seen from that position.
+- Audio plays in the app. PDFs render page by page from memory (Android 11+). Text formats show as text. Word, Excel and similar have no in-app viewer: *Export decrypted copy* (long-press any tile) saves a plain copy to open elsewhere.
+- Notes: *+ Note* in Notes; saved encrypted. Tap to edit.
 
 ## Known limits and risks
 

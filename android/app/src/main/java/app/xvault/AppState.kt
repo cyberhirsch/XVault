@@ -56,6 +56,7 @@ object AppState {
     fun lock() {
         vault?.lock()
         thumbs.evictAll()
+        Likes.clear()
         bump()
     }
 

@@ -18,6 +18,7 @@ A thief with the vault folder can add files but cannot read any.
   vault.json            header, plain JSON
   objects/<id>.xvm      encrypted media blob
   objects/<id>.xvt      encrypted JPEG thumbnail (optional, same id)
+  likes.xvi             encrypted blob (kind 3): {"liked":["<id>",…]} (Android)
 ```
 
 `<id>` = 16 random bytes, lowercase hex (32 chars). Names, types and dates live only inside the encrypted blobs.
@@ -45,7 +46,7 @@ All integers little-endian unless noted.
 |---|---|---|
 | 0 | 4 | magic `XVB1` |
 | 4 | 1 | version = 1 |
-| 5 | 1 | kind: 1 media, 2 thumbnail |
+| 5 | 1 | kind: 1 media, 2 thumbnail, 3 index (likes) |
 | 6 | 2 | reserved = 0 |
 | 8 | 4 | chunkSize (plaintext bytes per chunk, 1 MiB) |
 | 12 | 8 | plaintextLength |
@@ -68,7 +69,7 @@ Chunks: chunk `i` covers plaintext `[i·chunkSize, min((i+1)·chunkSize, length)
 `AES-256-GCM(fileKey, nonce = noncePrefix ‖ BE32(i), aad = SHA-256(header bytes 0..H))`, ciphertext followed by its 16-byte tag.
 Chunk `i` starts at `H + i·(chunkSize + 16)`. Because the header (with the length) is bound into every chunk's AAD and the reader expects exactly `ceil(length / chunkSize)` chunks, reordering, truncation and header edits all fail authentication. Random access needs only the chunk that holds the offset, which is what makes encrypted video seekable.
 
-Meta JSON (media): `{"name","mime","type":"image|video","size","added","modified"}` — dates ISO-8601 UTC. Thumbnail meta: `{"of":"<id>"}`.
+Meta JSON (media): `{"name","mime","type":"image|video|audio|document|note","size","added","modified"}`. Notes are UTF-8 text blobs written in the app; editing a note rewrites its blob under the same id — dates ISO-8601 UTC. Thumbnail meta: `{"of":"<id>"}`.
 
 ## Ingest (both apps)
 

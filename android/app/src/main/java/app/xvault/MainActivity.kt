@@ -19,9 +19,13 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -60,11 +64,11 @@ import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
 import kotlin.math.max
 
-private val Accent = Color(0xFF7FC7FF)
-private val Bg = Color(0xFF0B0B0C)
-private val Surface = Color(0xFF151517)
-private val Dim = Color(0xFF8A8A92)
-private val Danger = Color(0xFFFF7A7A)
+internal val Accent = Color(0xFF7FC7FF)
+internal val Bg = Color(0xFF0B0B0C)
+internal val Surface = Color(0xFF151517)
+internal val Dim = Color(0xFF8A8A92)
+internal val Danger = Color(0xFFFF7A7A)
 
 class MainActivity : ComponentActivity() {
     /** Set while a system picker is open, so leaving for it does not lock the vault. */
@@ -97,12 +101,10 @@ class MainActivity : ComponentActivity() {
 private fun Root(activity: MainActivity) {
     val version by AppState.version.collectAsState()
     val vault = AppState.vault
-    key(version) {
-        when {
-            vault == null -> SetupScreen()
-            !vault.isUnlocked -> LockScreen()
-            else -> GalleryScreen(activity)
-        }
+    when {
+        vault == null -> SetupScreen()
+        !vault.isUnlocked -> LockScreen()
+        else -> GalleryScreen(activity, version)
     }
     UpdateDialog(activity)
 }
@@ -194,7 +196,7 @@ private fun SetupScreen() {
     Column(Modifier.fillMaxSize().padding(28.dp), verticalArrangement = Arrangement.Center) {
         Text("Create your vault", fontSize = 26.sp, color = Color.White)
         Spacer(Modifier.height(8.dp))
-        Text("Photos and videos you put into your inbox folder are encrypted into this vault and the originals are deleted — even while the vault is locked. " +
+        Text("Photos, videos, audio and documents you put into your inbox folder are encrypted into this vault and the originals are deleted — even while the vault is locked. " +
             "There is no password recovery. Uninstalling the app deletes the vault.", color = Dim, fontSize = 14.sp)
         Spacer(Modifier.height(20.dp))
         PasswordField(p1, { p1 = it }, "Password")
@@ -238,25 +240,64 @@ private fun LockScreen() {
 
 // ---------------- gallery ----------------
 
-private enum class Filter { All, Photos, Videos }
+/** The sections in the bottom bar. */
+private enum class Filter(val label: String, val type: String, val glyph: String) {
+    Photos("Photos", "image", "▣"), Videos("Videos", "video", "▶"), Audio("Audio", "audio", "♪"),
+    Docs("Docs", "document", "▤"), Notes("Notes", "note", "✎"),
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-private fun GalleryScreen(activity: MainActivity) {
+private fun GalleryScreen(activity: MainActivity, version: Int) {
     val vault = AppState.vault!!
     val ctx = LocalContext.current
     var items by remember { mutableStateOf<List<VaultItem>?>(null) }
-    var filter by remember { mutableStateOf(Filter.All) }
+    var filter by rememberSaveable { mutableStateOf(Filter.Videos) }
+    var likedOnly by rememberSaveable { mutableStateOf(false) }
     var viewing by remember { mutableStateOf<Int?>(null) }
+    var feedAt by remember { mutableStateOf<Int?>(null) }
+    val likes by Likes.liked.collectAsState()
+    val grids = remember { Filter.entries.associateWith { LazyGridState() } }
     var toDelete by remember { mutableStateOf<VaultItem?>(null) }
+    var actionsFor by remember { mutableStateOf<VaultItem?>(null) }
+    var editingNote by remember { mutableStateOf<VaultItem?>(null) }
+    var newNote by remember { mutableStateOf(false) }
+    var exporting by remember { mutableStateOf<VaultItem?>(null) }
     var menu by remember { mutableStateOf(false) }
     var changePw by remember { mutableStateOf(false) }
     val status by AppState.status.collectAsState()
     val inbox = AppState.inboxUri
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(Unit) {
-        items = withContext(Dispatchers.IO) { vault.listItems() }
+    // Reloads after every ingest, note save or delete without resetting what is on screen.
+    LaunchedEffect(version) {
+        val list = withContext(Dispatchers.IO) { vault.listItems().also { if (version == 0 || Likes.liked.value.isEmpty()) Likes.load(vault) } }
+        items = list
+        Likes.prune(list.map { it.id }.toSet())
+    }
+
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri: Uri? ->
+        val item = exporting
+        exporting = null
+        if (uri != null && item != null) scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    ctx.contentResolver.openOutputStream(uri)!!.use { out ->
+                        vault.openReader(vault.mediaFile(item.id)).use { r ->
+                            val buf = ByteArray(1 shl 16)
+                            var p = 0L
+                            while (true) { val n = r.read(p, buf, 0, buf.size); if (n < 0) break; out.write(buf, 0, n); p += n }
+                        }
+                    }
+                }.isSuccess
+            }
+            AppState.status.value = if (ok) "Exported \"${item.meta.name}\" — that copy is NOT encrypted." else "Export failed."
+        }
+    }
+    fun exportItem(item: VaultItem) {
+        exporting = item
+        activity.pickingFolder = true
+        export.launch(item.meta.name)
     }
 
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
@@ -269,24 +310,43 @@ private fun GalleryScreen(activity: MainActivity) {
     }
     fun pickInbox() { activity.pickingFolder = true; pick.launch(null) }
 
-    val shown = items?.filter {
-        when (filter) { Filter.All -> true; Filter.Photos -> !it.meta.isVideo; Filter.Videos -> it.meta.isVideo }
-    }
+    val feedSection = filter == Filter.Photos || filter == Filter.Videos
+    val shown = items?.filter { it.meta.type == filter.type && (!feedSection || !likedOnly || it.id in likes) }
 
+    if (newNote || editingNote != null) {
+        NoteEditor(editingNote) { newNote = false; editingNote = null }
+        return
+    }
+    feedAt?.let { idx ->
+        if (shown != null && idx in shown.indices) {
+            Feed(shown, idx) { last ->
+                feedAt = null
+                scope.launch { grids.getValue(filter).scrollToItem(last) }
+            }
+            return
+        }
+    }
     viewing?.let { idx ->
         if (shown != null && idx in shown.indices) {
-            Viewer(shown, idx) { viewing = null }
+            Viewer(shown, idx, onClose = { viewing = null }, onExport = ::exportItem, onEditNote = { editingNote = it })
             return
         }
     }
 
     Scaffold(
         containerColor = Bg,
+        floatingActionButton = {
+            if (filter == Filter.Notes)
+                ExtendedFloatingActionButton(onClick = { newNote = true }, containerColor = Accent) { Text("+ Note", color = Bg) }
+        },
         topBar = {
             TopAppBar(
-                title = { Text("XVault") },
+                title = { Text(filter.label) },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Surface),
                 actions = {
+                    if (feedSection) TextButton(onClick = { likedOnly = !likedOnly }) {
+                        Text(if (likedOnly) "♥ Liked" else "♡ All", color = if (likedOnly) Color(0xFFFF5A7A) else Dim)
+                    }
                     TextButton(onClick = { AppState.lock() }) { Text("Lock") }
                     Box {
                         TextButton(onClick = { menu = true }) { Text("⋮", fontSize = 20.sp) }
@@ -310,31 +370,48 @@ private fun GalleryScreen(activity: MainActivity) {
                 },
             )
         },
+        bottomBar = {
+            NavigationBar(containerColor = Surface) {
+                Filter.entries.forEach { f ->
+                    val n = items?.count { it.meta.type == f.type } ?: 0
+                    NavigationBarItem(
+                        selected = filter == f,
+                        onClick = { filter = f },
+                        icon = { Text(f.glyph, fontSize = 20.sp) },
+                        label = { Text(if (n > 0) "${f.label} $n" else f.label, fontSize = 11.sp, maxLines = 1) },
+                    )
+                }
+            }
+        },
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
             if (inbox == null) {
                 Card(Modifier.fillMaxWidth().padding(10.dp), colors = CardDefaults.cardColors(containerColor = Surface)) {
                     Column(Modifier.padding(14.dp)) {
                         Text("No inbox folder yet", color = Color.White)
-                        Text("Pick a folder (e.g. Download/XVault Inbox). Anything photo or video put there is encrypted into the vault and removed from the folder.",
+                        Text("Pick a folder (e.g. Download/XVault Inbox). Photos, videos, audio and documents put there are encrypted into the vault and removed from the folder.",
                             color = Dim, fontSize = 13.sp)
                         Spacer(Modifier.height(8.dp))
                         Button(onClick = ::pickInbox) { Text("Choose inbox folder") }
                     }
                 }
             }
-            Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Filter.entries.forEach { f -> FilterChip(filter == f, { filter = f }, { Text(f.name) }) }
-            }
             Box(Modifier.weight(1f)) {
                 when {
                     shown == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                    shown.isEmpty() -> Text("Nothing here yet.", color = Dim, modifier = Modifier.align(Alignment.Center))
-                    else -> LazyVerticalGrid(GridCells.Adaptive(112.dp), contentPadding = PaddingValues(4.dp)) {
+                    shown.isEmpty() -> Text(if (likedOnly && feedSection) "No liked items here yet. Double-tap in the viewer to like." else "Nothing here yet.",
+                        color = Dim, modifier = Modifier.align(Alignment.Center).padding(24.dp))
+                    else -> LazyVerticalGrid(GridCells.Adaptive(112.dp), state = grids.getValue(filter), contentPadding = PaddingValues(4.dp)) {
                         items(shown, key = { it.id }) { item ->
-                            Tile(item, Modifier.combinedClickable(
-                                onClick = { viewing = shown.indexOf(item) },
-                                onLongClick = { toDelete = item },
+                            Tile(item, item.id in likes, Modifier.combinedClickable(
+                                onClick = {
+                                    when (item.meta.type) {
+                                        "note" -> editingNote = item
+                                        "image", "video" -> feedAt = shown.indexOf(item)
+                                        else -> viewing = shown.indexOf(item)
+                                    }
+                                },
+                                onLongClick = { actionsFor = item },
                             ))
                         }
                     }
@@ -345,6 +422,21 @@ private fun GalleryScreen(activity: MainActivity) {
         }
     }
 
+    actionsFor?.let { item ->
+        AlertDialog(
+            onDismissRequest = { actionsFor = null },
+            title = { Text(item.meta.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+            text = { Text("${item.meta.type} · ${formatSize(item.meta.size)}", color = Dim) },
+            confirmButton = {
+                Row {
+                    TextButton(onClick = { actionsFor = null; exportItem(item) }) { Text("Export decrypted…") }
+                    TextButton(onClick = { actionsFor = null; toDelete = item }) { Text("Delete", color = Danger) }
+                }
+            },
+            dismissButton = { TextButton(onClick = { actionsFor = null }) { Text("Cancel") } },
+        )
+    }
+
     toDelete?.let { item ->
         AlertDialog(
             onDismissRequest = { toDelete = null },
@@ -353,6 +445,7 @@ private fun GalleryScreen(activity: MainActivity) {
             confirmButton = {
                 TextButton(onClick = {
                     vault.delete(item.id)
+                    AppState.thumbs.remove(item.id)
                     items = items?.filter { it.id != item.id }
                     toDelete = null
                 }) { Text("Delete", color = Danger) }
@@ -399,7 +492,7 @@ private fun ChangePasswordDialog(onClose: () -> Unit) {
 }
 
 @Composable
-private fun Tile(item: VaultItem, modifier: Modifier) {
+private fun Tile(item: VaultItem, liked: Boolean, modifier: Modifier) {
     val thumb by produceState(AppState.thumbs.get(item.id), item.id) {
         if (value == null && item.hasThumb) value = withContext(Dispatchers.IO) {
             runCatching {
@@ -409,31 +502,56 @@ private fun Tile(item: VaultItem, modifier: Modifier) {
             }.getOrNull()
         }
     }
+    val visual = item.meta.type == "image" || item.meta.type == "video"
     Box(modifier.padding(2.dp).aspectRatio(1f).background(Surface)) {
-        thumb?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-            ?: Text(if (item.meta.isVideo) "video" else "photo", color = Dim, modifier = Modifier.align(Alignment.Center))
+        val t = thumb
+        if (t != null) Image(t.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        else Text(glyph(item), color = Accent, fontSize = if (item.meta.type == "document") 22.sp else 34.sp,
+            modifier = Modifier.align(Alignment.Center).padding(bottom = if (visual) 0.dp else 18.dp))
+        if (!visual) Text(item.meta.name, color = Color(0xFFDDDDDD), fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color(0xC0000000)).padding(5.dp))
         if (item.meta.isVideo) Text("▶", color = Accent, modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp))
+        if (liked) Text("♥", color = Color(0xFFFF5A7A), fontSize = 16.sp, modifier = Modifier.align(Alignment.TopEnd).padding(5.dp))
     }
+}
+
+private fun glyph(item: VaultItem) = when (item.meta.type) {
+    "video" -> "▶"
+    "audio" -> "♪"
+    "note" -> "✎"
+    "document" -> item.meta.name.substringAfterLast('.', "doc").uppercase().take(5)
+    "image" -> "photo"
+    else -> "?"
+}
+
+internal fun formatSize(b: Long) = when {
+    b < 1024 -> "$b B"
+    b < 1 shl 20 -> "%.1f KB".format(b / 1024.0)
+    b < 1 shl 30 -> "%.1f MB".format(b / 1048576.0)
+    else -> "%.2f GB".format(b / 1073741824.0)
 }
 
 // ---------------- viewer ----------------
 
 @Composable
-private fun Viewer(items: List<VaultItem>, start: Int, onClose: () -> Unit) {
-    val activity = LocalContext.current as MainActivity
-    DisposableEffect(Unit) {
-        val c = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
-        c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        c.hide(WindowInsetsCompat.Type.systemBars())
-        onDispose { c.show(WindowInsetsCompat.Type.systemBars()) }
-    }
+private fun Viewer(items: List<VaultItem>, start: Int, onClose: () -> Unit, onExport: (VaultItem) -> Unit, onEditNote: (VaultItem) -> Unit) {
+    ImmersiveMode()
     BackHandler(onBack = onClose)
     val pager = rememberPagerState(start) { items.size }
     HorizontalPager(pager, Modifier.fillMaxSize().background(Color.Black), beyondViewportPageCount = 1) { page ->
         val item = items[page]
-        if (item.meta.isVideo) {
-            if (pager.currentPage == page) VideoPage(item) else Box(Modifier.fillMaxSize())
-        } else ImagePage(item)
+        val current = pager.currentPage == page
+        when (item.meta.type) {
+            "video", "audio" -> if (current) PlayerPage(item) else Box(Modifier.fillMaxSize())
+            "image" -> ImagePage(item)
+            "note" -> TextPage(item) { onEditNote(item) }
+            "document" -> when {
+                item.meta.mime == "application/pdf" -> if (current) PdfPage(item) else Box(Modifier.fillMaxSize())
+                item.meta.mime in MediaTypes.textMimes -> TextPage(item)
+                else -> OtherDocPage(item) { onExport(item) }
+            }
+            else -> OtherDocPage(item) { onExport(item) }
+        }
     }
 }
 
@@ -470,25 +588,4 @@ private fun ImagePage(item: VaultItem) {
         Text(item.meta.name, color = Color(0xFFCCCCCC), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.align(Alignment.TopStart).padding(12.dp))
     }
-}
-
-@androidx.annotation.OptIn(UnstableApi::class)
-@Composable
-private fun VideoPage(item: VaultItem) {
-    val ctx = LocalContext.current
-    val vault = AppState.vault ?: return
-    val player = remember(item.id) {
-        val file = vault.mediaFile(item.id)
-        val factory = DataSource.Factory { VaultDataSource(vault, file) }
-        ExoPlayer.Builder(ctx).build().apply {
-            setMediaSource(ProgressiveMediaSource.Factory(factory).createMediaSource(MediaItem.fromUri(Uri.parse("xvault://${item.id}"))))
-            prepare()
-            playWhenReady = true
-        }
-    }
-    DisposableEffect(player) { onDispose { player.release() } }
-    AndroidView(
-        factory = { PlayerView(it).apply { this.player = player; setShowNextButton(false); setShowPreviousButton(false) } },
-        modifier = Modifier.fillMaxSize(),
-    )
 }

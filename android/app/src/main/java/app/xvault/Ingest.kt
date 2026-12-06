@@ -3,6 +3,7 @@ package app.xvault
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
+import android.graphics.pdf.PdfRenderer
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
@@ -31,17 +32,35 @@ class IngestWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
 }
 
 object MediaTypes {
-    private val map = mapOf(
-        "jpg" to ("image" to "image/jpeg"), "jpeg" to ("image" to "image/jpeg"), "png" to ("image" to "image/png"),
-        "gif" to ("image" to "image/gif"), "bmp" to ("image" to "image/bmp"), "webp" to ("image" to "image/webp"),
-        "heic" to ("image" to "image/heic"), "heif" to ("image" to "image/heif"), "tif" to ("image" to "image/tiff"),
-        "tiff" to ("image" to "image/tiff"),
-        "mp4" to ("video" to "video/mp4"), "m4v" to ("video" to "video/mp4"), "mov" to ("video" to "video/quicktime"),
-        "mkv" to ("video" to "video/x-matroska"), "webm" to ("video" to "video/webm"), "avi" to ("video" to "video/x-msvideo"),
-        "wmv" to ("video" to "video/x-ms-wmv"), "flv" to ("video" to "video/x-flv"), "mpg" to ("video" to "video/mpeg"),
-        "mpeg" to ("video" to "video/mpeg"), "3gp" to ("video" to "video/3gpp"), "ts" to ("video" to "video/mp2t"),
-        "mts" to ("video" to "video/mp2t"), "m2ts" to ("video" to "video/mp2t"),
-    )
+    private fun m(type: String, mime: String, vararg ext: String) = ext.map { it to (type to mime) }
+    private val map: Map<String, Pair<String, String>> = listOf(
+        m("image", "image/jpeg", "jpg", "jpeg"), m("image", "image/png", "png"), m("image", "image/gif", "gif"),
+        m("image", "image/bmp", "bmp"), m("image", "image/webp", "webp"), m("image", "image/heic", "heic"),
+        m("image", "image/heif", "heif"), m("image", "image/tiff", "tif", "tiff"),
+        m("video", "video/mp4", "mp4", "m4v"), m("video", "video/quicktime", "mov"), m("video", "video/x-matroska", "mkv"),
+        m("video", "video/webm", "webm"), m("video", "video/x-msvideo", "avi"), m("video", "video/x-ms-wmv", "wmv"),
+        m("video", "video/x-flv", "flv"), m("video", "video/mpeg", "mpg", "mpeg"), m("video", "video/3gpp", "3gp"),
+        m("video", "video/mp2t", "ts", "mts", "m2ts"),
+        m("audio", "audio/mpeg", "mp3"), m("audio", "audio/mp4", "m4a", "m4b"), m("audio", "audio/aac", "aac"),
+        m("audio", "audio/flac", "flac"), m("audio", "audio/wav", "wav"), m("audio", "audio/ogg", "ogg", "oga"),
+        m("audio", "audio/opus", "opus"), m("audio", "audio/amr", "amr"), m("audio", "audio/x-matroska", "mka"),
+        m("document", "application/pdf", "pdf"),
+        m("document", "text/plain", "txt", "log"), m("document", "text/markdown", "md", "markdown"),
+        m("document", "text/csv", "csv"), m("document", "application/json", "json"),
+        m("document", "application/rtf", "rtf"), m("document", "application/epub+zip", "epub"),
+        m("document", "application/msword", "doc"),
+        m("document", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"),
+        m("document", "application/vnd.ms-excel", "xls"),
+        m("document", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx"),
+        m("document", "application/vnd.ms-powerpoint", "ppt"),
+        m("document", "application/vnd.openxmlformats-officedocument.presentationml.presentation", "pptx"),
+        m("document", "application/vnd.oasis.opendocument.text", "odt"),
+        m("document", "application/vnd.oasis.opendocument.spreadsheet", "ods"),
+    ).flatten().toMap()
+
+    /** Text formats shown directly in the app; other documents except PDF are exported to view. */
+    val textMimes = setOf("text/plain", "text/markdown", "text/csv", "application/json")
+
     private val ignoredExt = setOf("tmp", "part", "crdownload", "partial", "download", "pending")
 
     fun of(name: String) = map[name.substringAfterLast('.', "").lowercase()]
@@ -118,7 +137,7 @@ object Ingest {
             if (!tmp.renameTo(dst)) throw IllegalStateException("cannot finalize blob")
 
             try {
-                thumbnail(ctx, doc.uri, type)?.let { writeThumb(vault, id, it) }
+                thumbnail(ctx, doc.uri, type, mime)?.let { writeThumb(vault, id, it) }
             } catch (_: Exception) { /* optional */ }
 
             if (!doc.delete()) return "encrypted, but the original could not be deleted"
@@ -131,13 +150,32 @@ object Ingest {
         }
     }
 
-    private fun thumbnail(ctx: Context, uri: Uri, type: String): ByteArray? {
+    private fun thumbnail(ctx: Context, uri: Uri, type: String, mime: String): ByteArray? {
         val bmp: Bitmap = if (type == "image") {
             ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, uri)) { dec, info, _ ->
                 val s = info.size
                 val scale = THUMB.toFloat() / max(s.width, s.height)
                 if (scale < 1) dec.setTargetSize(max(1, (s.width * scale).toInt()), max(1, (s.height * scale).toInt()))
                 dec.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            }
+        } else if (type == "document") {
+            if (mime != "application/pdf") return null
+            ctx.contentResolver.openFileDescriptor(uri, "r")!!.use { pfd ->
+                PdfRenderer(pfd).use { r -> renderPdfPage(r, 0, THUMB) }
+            }
+        } else if (type == "audio") {
+            val mmr = MediaMetadataRetriever()
+            try {
+                mmr.setDataSource(ctx, uri)
+                val art = mmr.embeddedPicture ?: return null
+                ImageDecoder.decodeBitmap(ImageDecoder.createSource(java.nio.ByteBuffer.wrap(art))) { dec, info, _ ->
+                    val s = info.size
+                    val scale = THUMB.toFloat() / max(s.width, s.height)
+                    if (scale < 1) dec.setTargetSize(max(1, (s.width * scale).toInt()), max(1, (s.height * scale).toInt()))
+                    dec.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                }
+            } finally {
+                mmr.release()
             }
         } else {
             val mmr = MediaMetadataRetriever()
@@ -156,7 +194,7 @@ object Ingest {
         return out.toByteArray()
     }
 
-    private fun writeThumb(vault: Vault, id: String, jpeg: ByteArray) {
+    fun writeThumb(vault: Vault, id: String, jpeg: ByteArray) {
         val f = vault.thumbFile(id)
         val tmp = File(f.path + ".tmp")
         FileOutputStream(tmp).use { out ->
@@ -169,4 +207,15 @@ object Ingest {
     }
 }
 
-private fun hexId(): String = app.xvault.core.Crypto.random(16).joinToString("") { "%02x".format(it) }
+internal fun hexId(): String = app.xvault.core.Crypto.random(16).joinToString("") { "%02x".format(it) }
+
+/** Renders one PDF page on white, long edge = [maxPx]. PdfRenderer is not thread-safe: callers serialize. */
+fun renderPdfPage(r: PdfRenderer, index: Int, maxPx: Int): Bitmap {
+    r.openPage(index).use { page ->
+        val scale = maxPx.toFloat() / max(page.width, page.height)
+        val bmp = Bitmap.createBitmap(max(1, (page.width * scale).toInt()), max(1, (page.height * scale).toInt()), Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(android.graphics.Color.WHITE)
+        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+        return bmp
+    }
+}
