@@ -207,7 +207,7 @@ private fun SetupScreen() {
     KeyboardSafe {
         Text("Create your vault", fontSize = 26.sp, color = Color.White)
         Spacer(Modifier.height(8.dp))
-        Text("Photos, videos, audio and documents you put into your inbox folder are encrypted into this vault and the originals are deleted — even while the vault is locked. " +
+        Text("Photos, videos, audio and documents you put into your inbox folder are encrypted into this vault and the originals are deleted whenever the vault is unlocked. " +
             "There is no password recovery. Uninstalling the app deletes the vault.", color = Dim, fontSize = 14.sp)
         Spacer(Modifier.height(20.dp))
         PasswordField(p1, { p1 = it }, "Password")
@@ -250,7 +250,7 @@ private fun LockScreen(activity: MainActivity) {
     KeyboardSafe {
         Text("XVault is locked", fontSize = 26.sp, color = Color.White)
         Spacer(Modifier.height(6.dp))
-        Text("The inbox is still encrypted while locked.", color = Dim)
+        Text("Unlock to move the inbox into the vault.", color = Dim)
         Spacer(Modifier.height(20.dp))
         PasswordField(pw, { pw = it; error = "" }, "Password") { unlock() }
         if (error.isNotEmpty()) Text(error, color = Danger, modifier = Modifier.padding(top = 8.dp))
@@ -295,8 +295,17 @@ private fun GalleryScreen(activity: MainActivity, version: Int) {
     var menu by remember { mutableStateOf(false) }
     var changePw by remember { mutableStateOf(false) }
     val status by AppState.status.collectAsState()
-    val inbox = AppState.inboxUri
+    val inbox by AppState.inbox.collectAsState()
     val scope = rememberCoroutineScope()
+
+    // While unlocked and on screen: look at the inbox now and every 20 s. A run that has started finishes
+    // the inbox even if you lock or leave in the meantime.
+    LaunchedEffect(Unit) {
+        while (true) {
+            if (activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) AppState.ingestNow()
+            kotlinx.coroutines.delay(20_000)
+        }
+    }
 
     // Reloads after every ingest, note save or delete without resetting what is on screen.
     LaunchedEffect(version) {
@@ -331,13 +340,32 @@ private fun GalleryScreen(activity: MainActivity, version: Int) {
 
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
         if (uri != null) {
-            ctx.contentResolver.takePersistableUriPermission(uri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-            AppState.inboxUri = uri
-            AppState.ingestNow()
+            val ok = runCatching {
+                ctx.contentResolver.takePersistableUriPermission(uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            }
+            if (ok.isSuccess) {
+                AppState.inboxUri = uri
+                AppState.status.value = "Inbox set. Files put there are encrypted into the vault while it is unlocked."
+                AppState.ingestNow()
+            } else AppState.status.value = "That folder cannot be used as the inbox: ${ok.exceptionOrNull()?.message}"
         }
     }
     fun pickInbox() { activity.pickingFolder = true; pick.launch(null) }
+
+    // "Add files": any number of files from any app or folder; they are moved into the vault like inbox files.
+    val addFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        val usable = uris.filter { uri ->
+            // Write access lets us delete the original; some sources (e.g. cloud photos) only give read access.
+            runCatching { ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }.isSuccess ||
+                runCatching { ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }.isSuccess
+        }
+        AppState.addPendingImports(usable)
+        AppState.status.value = "Adding ${usable.size} file(s)…" + if (usable.size < uris.size) " ${uris.size - usable.size} could not be opened." else ""
+        AppState.ingestNow()
+    }
+    fun pickFiles() { activity.pickingFolder = true; addFiles.launch(arrayOf("*/*")) }
 
     val feedSection = filter == Filter.Photos || filter == Filter.Videos
     val shown = items?.filter { it.meta.type == filter.type && (!feedSection || !likedOnly || it.id in likes) }
@@ -367,6 +395,9 @@ private fun GalleryScreen(activity: MainActivity, version: Int) {
         floatingActionButton = {
             if (filter == Filter.Notes)
                 ExtendedFloatingActionButton(onClick = { newNote = true }, containerColor = Accent) { Text("+ Note", color = Bg) }
+            else
+                ExtendedFloatingActionButton(onClick = ::pickFiles, containerColor = Accent,
+                    modifier = Modifier.padding(bottom = if (status.isNotEmpty()) 44.dp else 0.dp)) { Text("+ Add", color = Bg) }
         },
         topBar = {
             TopAppBar(
@@ -380,7 +411,8 @@ private fun GalleryScreen(activity: MainActivity, version: Int) {
                     Box {
                         TextButton(onClick = { menu = true }) { Text("⋮", fontSize = 20.sp) }
                         DropdownMenu(menu, { menu = false }) {
-                            DropdownMenuItem({ Text("Choose inbox folder") }, { menu = false; pickInbox() })
+                            DropdownMenuItem({ Text("Add files…") }, { menu = false; pickFiles() })
+                            DropdownMenuItem({ Text(if (inbox == null) "Choose inbox folder" else "Change inbox folder") }, { menu = false; pickInbox() })
                             DropdownMenuItem({ Text("Check inbox now") }, { menu = false; AppState.ingestNow() })
                             DropdownMenuItem({ Text("Change password") }, { menu = false; changePw = true })
                             if (Biometrics.available(ctx) || Biometrics.enabled) DropdownMenuItem(
@@ -427,7 +459,8 @@ private fun GalleryScreen(activity: MainActivity, version: Int) {
                 Card(Modifier.fillMaxWidth().padding(10.dp), colors = CardDefaults.cardColors(containerColor = Surface)) {
                     Column(Modifier.padding(14.dp)) {
                         Text("No inbox folder yet", color = Color.White)
-                        Text("Pick a folder (e.g. Download/XVault Inbox). Photos, videos, audio and documents put there are encrypted into the vault and removed from the folder.",
+                        Text("Pick a folder. Android does not allow Download itself: in the picker open Download, tap ⋮ → New folder (e.g. \"XVault Inbox\"), open it and tap Use this folder. " +
+                            "Files put there are encrypted into the vault and removed from the folder while the vault is unlocked.",
                             color = Dim, fontSize = 13.sp)
                         Spacer(Modifier.height(8.dp))
                         Button(onClick = ::pickInbox) { Text("Choose inbox folder") }

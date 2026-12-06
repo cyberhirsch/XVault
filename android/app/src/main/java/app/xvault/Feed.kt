@@ -43,6 +43,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import app.xvault.core.Vault
 import app.xvault.core.VaultItem
@@ -51,6 +52,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
+import kotlin.math.abs
 import kotlin.math.max
 
 /** Hides the system bars while shown. */
@@ -91,7 +93,8 @@ private class PlayerPool(private val ctx: Context, private val vault: Vault) {
 /**
  * Full-screen feed of photos and videos. Swipe up = next, down = previous. The app stays portrait:
  * landscape media is drawn turned 90° clockwise (hold the phone turned left), and then the swipe runs sideways,
- * which is "up" from where you are looking. Double-tap likes or unlikes.
+ * which is "up" from where you are looking. Swiping across that (left/right as you look at it) scrubs a
+ * video; the timeline is shown only while scrubbing. Double-tap likes or unlikes.
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
@@ -113,6 +116,10 @@ fun Feed(items: List<VaultItem>, start: Int, onClose: (Int) -> Unit) {
     val likes by Likes.liked.collectAsState()
     val drag = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
+    // Gesture mode, decided by the direction of the first movement: 0 = undecided, 1 = page, 2 = scrub.
+    var mode by remember { mutableIntStateOf(0) }
+    /** Scrub position 0..1 while scrubbing, else null. */
+    var scrub by remember { mutableStateOf<Float?>(null) }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
         val w = constraints.maxWidth.toFloat()
@@ -122,11 +129,37 @@ fun Feed(items: List<VaultItem>, start: Int, onClose: (Int) -> Unit) {
         // Distance dragged towards "next": up in portrait, to the right on screen when sideways.
         fun progress(d: Float) = if (sideways) d else -d
 
+        fun currentPlayer() = items[index].takeIf { it.meta.isVideo }?.let { pool.get(it) }
+        fun endScrub() {
+            val p = currentPlayer(); val f = scrub
+            if (p != null && f != null) { p.setSeekParameters(SeekParameters.EXACT); p.seekTo((f * p.duration).toLong()) }
+            scrub = null
+        }
+
         Box(Modifier.fillMaxSize().pointerInput(index, sideways) {
             detectDragGestures(
+                onDragStart = { mode = 0 },
                 onDrag = { change, amount ->
                     change.consume()
                     val delta = if (sideways) amount.x else amount.y
+                    // Across the paging direction = along the video's own horizontal axis (screen down when turned).
+                    val across = if (sideways) amount.y else amount.x
+                    if (mode == 0) {
+                        val p = currentPlayer()
+                        mode = if (abs(across) > abs(delta) && p != null && p.duration > 0) {
+                            p.setSeekParameters(SeekParameters.CLOSEST_SYNC) // fast previews while dragging
+                            scrub = p.currentPosition.toFloat() / p.duration
+                            2
+                        } else 1
+                    }
+                    if (mode == 2) {
+                        val p = currentPlayer() ?: return@detectDragGestures
+                        // The full width of the video = the whole clip.
+                        val f = ((scrub ?: 0f) + across / (if (sideways) h else w)).coerceIn(0f, 1f)
+                        scrub = f
+                        p.seekTo((f * p.duration).toLong())
+                        return@detectDragGestures
+                    }
                     var next = drag.value + delta
                     // No rubber band past either end.
                     if (index == 0 && progress(next) < 0) next = 0f
@@ -134,6 +167,7 @@ fun Feed(items: List<VaultItem>, start: Int, onClose: (Int) -> Unit) {
                     scope.launch { drag.snapTo(next) }
                 },
                 onDragEnd = {
+                    if (mode == 2) { endScrub(); return@detectDragGestures }
                     scope.launch {
                         val p = progress(drag.value)
                         when {
@@ -149,7 +183,7 @@ fun Feed(items: List<VaultItem>, start: Int, onClose: (Int) -> Unit) {
                         }
                     }
                 },
-                onDragCancel = { scope.launch { drag.animateTo(0f) } },
+                onDragCancel = { if (mode == 2) endScrub() else scope.launch { drag.animateTo(0f) } },
             )
         }) {
             for (k in -1..1) {
@@ -167,6 +201,7 @@ fun Feed(items: List<VaultItem>, start: Int, onClose: (Int) -> Unit) {
                             player = if (item.meta.isVideo) pool.get(item) else null,
                             sideways = landscape[item.id] == true,
                             liked = item.id in likes,
+                            scrub = if (k == 0) scrub else null,
                             onAspect = { a -> landscape[item.id] = a > 1.05f },
                             onToggleLike = { Likes.toggle(item.id) },
                         )
@@ -182,7 +217,7 @@ fun Feed(items: List<VaultItem>, start: Int, onClose: (Int) -> Unit) {
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 private fun FeedPage(
-    item: VaultItem, active: Boolean, player: ExoPlayer?, sideways: Boolean, liked: Boolean,
+    item: VaultItem, active: Boolean, player: ExoPlayer?, sideways: Boolean, liked: Boolean, scrub: Float?,
     onAspect: (Float) -> Unit, onToggleLike: () -> Unit,
 ) {
     var heart by remember { mutableStateOf(0) }
@@ -224,7 +259,7 @@ private fun FeedPage(
                         overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     Text(if (liked) "♥" else "♡", color = if (liked) Color(0xFFFF5A7A) else Color(0x99FFFFFF), fontSize = 24.sp)
                 }
-                if (player != null && active) VideoProgress(player)
+                if (player != null && scrub != null) ScrubBar(scrub, player.duration)
             }
             if (paused && player != null) Text("▶", color = Color(0xAAFFFFFF), fontSize = 64.sp, modifier = Modifier.align(Alignment.Center))
             BigHeart(heart, liked, Modifier.align(Alignment.Center))
@@ -264,24 +299,20 @@ private fun VideoSurface(player: ExoPlayer, modifier: Modifier) {
     )
 }
 
+/** The timeline, shown only while scrubbing. */
 @Composable
-private fun VideoProgress(player: ExoPlayer) {
-    var pos by remember { mutableFloatStateOf(0f) }
-    var dragging by remember { mutableStateOf(false) }
-    LaunchedEffect(player) {
-        while (true) {
-            val d = player.duration
-            if (!dragging && d > 0) pos = player.currentPosition.toFloat() / d
-            delay(200)
+private fun ScrubBar(f: Float, durationMs: Long) {
+    Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+        Text("${clock((f * durationMs).toLong())} / ${clock(durationMs)}", color = Color.White, fontSize = 13.sp)
+        Box(Modifier.padding(top = 6.dp).fillMaxWidth().height(3.dp).background(Color(0x55FFFFFF))) {
+            Box(Modifier.fillMaxWidth(f).fillMaxHeight().background(Color.White))
         }
     }
-    Slider(
-        value = pos,
-        onValueChange = { dragging = true; pos = it },
-        onValueChangeFinished = { player.seekTo((pos * max(1L, player.duration)).toLong()); dragging = false },
-        colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color(0x55FFFFFF)),
-        modifier = Modifier.fillMaxWidth().height(24.dp),
-    )
+}
+
+private fun clock(ms: Long): String {
+    val t = max(0L, ms) / 1000
+    return if (t >= 3600) "%d:%02d:%02d".format(t / 3600, t / 60 % 60, t % 60) else "%d:%02d".format(t / 60, t % 60)
 }
 
 @Composable

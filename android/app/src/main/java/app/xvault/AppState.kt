@@ -5,16 +5,12 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import android.util.LruCache
-import androidx.work.Constraints
-import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import app.xvault.core.Vault
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.File
-import java.util.concurrent.TimeUnit
 
 class XVaultApp : Application() {
     override fun onCreate() {
@@ -45,7 +41,8 @@ object AppState {
     fun init(c: Context) {
         ctx = c.applicationContext
         if (Vault.exists(vaultDir)) vault = Vault.open(vaultDir).also { it.cleanTemp() }
-        schedulePeriodic()
+        // Earlier builds ingested every 15 min in the background, even while locked. No longer.
+        WorkManager.getInstance(ctx).cancelUniqueWork("ingest-periodic")
     }
 
     fun createVault(password: String) {
@@ -69,9 +66,20 @@ object AppState {
 
     private val prefs get() = ctx.getSharedPreferences("xvault", Context.MODE_PRIVATE)
 
+    /** The chosen inbox folder (SAF tree); observable so the screen updates as soon as one is picked. */
+    val inbox by lazy { MutableStateFlow(prefs.getString("inbox", null)?.let(Uri::parse)) }
     var inboxUri: Uri?
-        get() = prefs.getString("inbox", null)?.let(Uri::parse)
-        set(v) { prefs.edit().putString("inbox", v?.toString()).apply() }
+        get() = inbox.value
+        set(v) { prefs.edit().putString("inbox", v?.toString()).apply(); inbox.value = v }
+
+    /** Files picked with "Add files" that still have to be encrypted (content URIs with a persisted grant). */
+    @Synchronized fun pendingImports(): List<Uri> = prefs.getStringSet("pending", emptySet())!!.map(Uri::parse)
+    @Synchronized fun addPendingImports(uris: List<Uri>) {
+        prefs.edit().putStringSet("pending", prefs.getStringSet("pending", emptySet())!! + uris.map { it.toString() }).apply()
+    }
+    @Synchronized fun removePendingImport(uri: Uri) {
+        prefs.edit().putStringSet("pending", prefs.getStringSet("pending", emptySet())!! - uri.toString()).apply()
+    }
 
     var bioOffered: Boolean
         get() = prefs.getBoolean("bioOffered", false)
@@ -81,16 +89,13 @@ object AppState {
         get() = prefs.getBoolean("autoLockOnLeave", true)
         set(v) { prefs.edit().putBoolean("autoLockOnLeave", v).apply() }
 
+    /**
+     * Starts an inbox run, only while the vault is unlocked. A run that has started keeps going (also after
+     * locking or leaving the app: encrypting needs only the public key) until the inbox and the imports are empty.
+     */
     fun ingestNow() {
+        if (vault?.isUnlocked != true) return
         WorkManager.getInstance(ctx).enqueueUniqueWork(
             "ingest-now", ExistingWorkPolicy.KEEP, OneTimeWorkRequestBuilder<IngestWorker>().build())
-    }
-
-    private fun schedulePeriodic() {
-        // 15 min is Android's minimum period. Runs while the vault is locked: only the public key is needed.
-        val req = PeriodicWorkRequestBuilder<IngestWorker>(15, TimeUnit.MINUTES)
-            .setConstraints(Constraints.Builder().setRequiresStorageNotLow(true).build())
-            .build()
-        WorkManager.getInstance(ctx).enqueueUniquePeriodicWork("ingest-periodic", ExistingPeriodicWorkPolicy.KEEP, req)
     }
 }

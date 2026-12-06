@@ -1,6 +1,6 @@
 # XVault
 
-Encrypted, serverless media vault and player for Windows and Android. Drop photos and videos into an **inbox folder**; XVault encrypts them into the vault, verifies the copy, and deletes the original. The inbox works while the vault is **locked** — encryption needs only the vault's public key; viewing needs the password. Format: [SPEC.md](SPEC.md).
+Encrypted, serverless media vault and player for Windows and Android. Drop photos and videos into an **inbox folder**; XVault encrypts them into the vault, verifies the copy, and deletes the original. On Windows the inbox works while the vault is **locked** — encryption needs only the vault's public key; viewing needs the password. On Android the inbox is taken in only while unlocked. Format: [SPEC.md](SPEC.md).
 
 Each device has its own vault and inbox (no sync). The format is the same on both, so a vault folder copied between devices opens on either.
 
@@ -39,8 +39,10 @@ APK: `android/app/build/outputs/apk/debug/app-debug.apk`.
 
 Signing: every build, local and CI, uses the same key, or Android refuses the update — and the only way out would be an uninstall, which deletes the vault. The key lives in `android/keystore/` (not in git: `xvault.jks` + `keystore.properties`) and in the repo secrets `XVAULT_KEYSTORE_B64`, `XVAULT_KEYSTORE_PASSWORD`, `XVAULT_KEY_ALIAS`. **Back up `android/keystore/`**; losing it means no further updates for installed copies.
 
-- First start: password, then *Choose inbox folder* (e.g. `Download/XVault Inbox`). Android only allows deleting the originals in a folder you grant this way.
-- The inbox is checked when the app opens and every 15 minutes in the background (Android's minimum), locked or not; *⋮ → Check inbox now* forces it.
+- First start: password, then *Choose inbox folder*. Android does not allow `Download` itself: create a subfolder in the picker (e.g. `Download/XVault Inbox`). Android only allows deleting the originals in a folder you grant this way.
+- The inbox is checked only while the vault is unlocked: on unlock and every 20 s while the app is open (*⋮ → Check inbox now* forces it). A run that has started keeps going, with a notification, until the inbox is empty, even if you lock or leave the app.
+- **+ Add** (or *⋮ → Add files…*) picks any files from the phone; they are encrypted like inbox files and the originals deleted where the source allows it (otherwise XVault says so).
+- Feed: swipe along the media to page, across it to scrub a video; the timeline shows only while scrubbing.
 - Fingerprint/face unlock (offered after the first unlock, toggle in ⋮): the vault key is sealed by a hardware-keystore key that needs a strong biometric. Enrolling a new fingerprint turns it off; the password always works.
 - Screenshots and the recent-apps preview are blocked; the app locks when you leave it (toggle in ⋮).
 - Bottom bar: **Photos, Videos, Audio, Docs, Notes.** Inbox accepts audio (mp3, m4a, flac, wav, ogg, opus, …) and documents (pdf, txt, md, csv, json, docx, xlsx, pptx, odt, epub, …).

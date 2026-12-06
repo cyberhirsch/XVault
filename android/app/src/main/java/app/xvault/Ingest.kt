@@ -6,8 +6,14 @@ import android.graphics.ImageDecoder
 import android.graphics.pdf.PdfRenderer
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import androidx.core.app.NotificationCompat
 import androidx.documentfile.provider.DocumentFile
 import androidx.work.CoroutineWorker
+import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import app.xvault.core.BlobReader
 import app.xvault.core.BlobWriter
@@ -24,10 +30,31 @@ import java.security.MessageDigest
 import java.time.Instant
 import kotlin.math.max
 
+/**
+ * One inbox run. It runs as a foreground job (with a notification) so it can finish big files after you
+ * leave the app; if Android refuses that, it still runs as ordinary background work.
+ */
 class IngestWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
     override suspend fun doWork(): Result {
-        Ingest.run(applicationContext)
+        if (!Ingest.hasWork(applicationContext)) return Result.success()
+        runCatching { setForeground(info("Encrypting files into the vault…")) }
+        Ingest.run(applicationContext) { msg -> runCatching { setForegroundAsync(info(msg)) } }
         return Result.success()
+    }
+
+    override suspend fun getForegroundInfo() = info("Encrypting files into the vault…")
+
+    private fun info(text: String): ForegroundInfo {
+        val nm = applicationContext.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel("ingest", "Encrypting the inbox", NotificationManager.IMPORTANCE_LOW))
+        // No file names here: the notification is visible on the lock screen.
+        val n = NotificationCompat.Builder(applicationContext, "ingest")
+            .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
+            .setContentTitle("XVault")
+            .setContentText(text)
+            .setOngoing(true).setSilent(true)
+            .build()
+        return ForegroundInfo(7, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
     }
 }
 
@@ -68,32 +95,79 @@ object MediaTypes {
         name.substringAfterLast('.', "").lowercase() in ignoredExt
 }
 
-/** Moves media from the user-chosen inbox folder (SAF tree) into the vault. Works while locked. */
+/**
+ * Moves files into the vault: everything in the inbox folder (SAF tree) and the files picked with "Add files".
+ * Started only while unlocked; once started it loops until both are empty, waiting for files still being copied.
+ */
 object Ingest {
     private val mutex = Mutex()
     private const val THUMB = 320
+    /** Give up waiting for a file whose size keeps changing after this many 3 s rounds (10 min). */
+    private const val MAX_WAIT_ROUNDS = 200
 
-    suspend fun run(ctx: Context) = mutex.withLock {
+    private fun inboxRoot(ctx: Context): DocumentFile? =
+        AppState.inboxUri?.let { DocumentFile.fromTreeUri(ctx, it) }?.takeIf { it.canRead() }
+
+    fun hasWork(ctx: Context): Boolean =
+        AppState.vault != null && (AppState.pendingImports().isNotEmpty() || inboxRoot(ctx)?.let { collect(it).isNotEmpty() } == true)
+
+    suspend fun run(ctx: Context, notify: (String) -> Unit = {}) = mutex.withLock {
         val vault = AppState.vault ?: return@withLock
-        val tree = AppState.inboxUri ?: return@withLock
-        val root = DocumentFile.fromTreeUri(ctx, tree) ?: return@withLock
-        if (!root.canRead()) { AppState.status.value = "Inbox folder is no longer accessible — choose it again."; return@withLock }
+        if (AppState.inboxUri != null && inboxRoot(ctx) == null)
+            AppState.status.value = "Inbox folder is no longer accessible — choose it again."
+        val failed = HashSet<Uri>()
+        var added = 0; var kept = 0; var waitRounds = 0
+        var lastBump = System.currentTimeMillis()
+        fun progress(left: Int) {
+            val msg = "Encrypting: $added done, $left left"
+            AppState.status.value = msg; notify(msg)
+            // Refresh the gallery now and then, not after every file (listing a big vault takes a moment).
+            if (System.currentTimeMillis() - lastBump > 3000) { AppState.bump(); lastBump = System.currentTimeMillis() }
+        }
+        fun fail(name: String?, err: String) { AppState.status.value = "Could not encrypt $name: $err" }
 
-        // Stability check: same size and mtime 3 s apart (files still being copied are skipped this round).
-        val first = collect(root).associate { it.uri to (it.length() to it.lastModified()) }
-        if (first.isEmpty()) return@withLock
-        delay(3000)
-        var added = 0
-        for (doc in collect(root)) {
-            if (first[doc.uri] != (doc.length() to doc.lastModified())) continue
-            val err = ingestOne(ctx, vault, doc)
-            if (err == null) added++ else AppState.status.value = "Could not encrypt ${doc.name}: $err"
+        while (true) {
+            // 1. Picked files are complete already: no stability check.
+            val picked = AppState.pendingImports().filter { it !in failed }
+            for ((i, uri) in picked.withIndex()) {
+                progress(picked.size - i)
+                val doc = DocumentFile.fromSingleUri(ctx, uri)
+                val r = if (doc == null || !doc.exists()) Outcome("the file is gone", false) else ingestOne(ctx, vault, doc, mustDelete = false)
+                if (r.error == null) { added++; if (r.originalKept) kept++ } else { failed += uri; fail(doc?.name, r.error) }
+                AppState.removePendingImport(uri)
+                runCatching { ctx.contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
+                runCatching { ctx.contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            }
+
+            // 2. Inbox. Stability check: same size and mtime 3 s apart (files still being copied wait a round).
+            val root = inboxRoot(ctx)
+            val first = root?.let { collect(it) }?.filter { it.uri !in failed }.orEmpty()
+            if (first.isEmpty()) {
+                if (AppState.pendingImports().isEmpty()) break else continue
+            }
+            val sizes = first.associate { it.uri to (it.length() to it.lastModified()) }
+            progress(first.size)
+            delay(3000)
+            var progressed = false
+            val now = collect(root!!).filter { it.uri !in failed }
+            for ((i, doc) in now.withIndex()) {
+                if (sizes[doc.uri] != (doc.length() to doc.lastModified())) continue
+                progress(now.size - i)
+                val r = ingestOne(ctx, vault, doc, mustDelete = true)
+                if (r.error == null) { added++; progressed = true } else { failed += doc.uri; fail(doc.name, r.error) }
+            }
+            removeEmptyDirs(root, isRoot = true)
+            if (progressed) waitRounds = 0 else if (++waitRounds > MAX_WAIT_ROUNDS) {
+                AppState.status.value = "Stopped waiting: a file in the inbox kept changing size for 10 minutes."
+                break
+            }
         }
-        removeEmptyDirs(root, isRoot = true)
         if (added > 0) {
-            AppState.status.value = "Encrypted and moved $added file(s) from the inbox"
-            AppState.bump()
-        }
+            AppState.status.value = "Encrypted $added file(s) into the vault" +
+                (if (kept > 0) ". $kept original(s) could not be removed — delete them yourself." else "") +
+                (if (failed.isNotEmpty()) " ${failed.size} failed." else "")
+        } else if (failed.isEmpty() && AppState.status.value.startsWith("Encrypting")) AppState.status.value = ""
+        AppState.bump()
     }
 
     private fun collect(dir: DocumentFile): List<DocumentFile> {
@@ -111,10 +185,15 @@ object Ingest {
         if (!isRoot && dir.listFiles().isEmpty()) dir.delete()
     }
 
-    /** Returns null on success, else an error message. The original is deleted only after verification. */
-    fun ingestOne(ctx: Context, vault: Vault, doc: DocumentFile): String? {
-        val name = doc.name ?: return "no name"
-        val (type, mime) = MediaTypes.of(name) ?: return "not a media file"
+    class Outcome(val error: String?, val originalKept: Boolean)
+
+    /**
+     * Encrypts one file. The original is deleted only after the vault copy is verified. With [mustDelete] a
+     * failed delete counts as an error (the inbox would ingest it again); for picked files it only gets reported.
+     */
+    fun ingestOne(ctx: Context, vault: Vault, doc: DocumentFile, mustDelete: Boolean): Outcome {
+        val name = doc.name ?: return Outcome("no name", false)
+        val (type, mime) = MediaTypes.of(name) ?: return Outcome("this file type is not supported", false)
         val id = hexId()
         val dst = vault.mediaFile(id)
         val tmp = File(dst.path + ".tmp")
@@ -140,11 +219,12 @@ object Ingest {
                 thumbnail(ctx, doc.uri, type, mime)?.let { writeThumb(vault, id, it) }
             } catch (_: Exception) { /* optional */ }
 
-            if (!doc.delete()) return "encrypted, but the original could not be deleted"
-            return null
+            val deleted = runCatching { doc.delete() }.getOrDefault(false)
+            if (!deleted && mustDelete) return Outcome("encrypted, but the original could not be deleted", true)
+            return Outcome(null, !deleted)
         } catch (e: Exception) {
             tmp.delete()
-            return e.message ?: e.javaClass.simpleName
+            return Outcome(e.message ?: e.javaClass.simpleName, false)
         } finally {
             key?.fill(0)
         }

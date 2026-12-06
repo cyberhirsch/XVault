@@ -77,6 +77,7 @@ dependencies {
     implementation(libs.androidx.work)
     implementation(libs.androidx.documentfile)
     implementation(libs.androidx.biometric)
+    implementation(libs.androidx.fragment)
 
     testImplementation(libs.junit)
     testImplementation(libs.org.json)
