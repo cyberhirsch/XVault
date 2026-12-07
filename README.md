@@ -18,6 +18,7 @@ dotnet publish windows\XVault.App -c Release -o dist\XVault-win
 
 - First start: choose vault folder, inbox folder (defaults `%USERPROFILE%\XVault\Vault` and `...\Inbox`) and password.
 - Inbox watched recursively; files are taken once their size is unchanged for 2 s and no other program holds them open. Non-media files are left alone. Empty subfolders are removed.
+- Duplicates: while unlocked, a file whose content is already in the vault (same SHA-256, any name) is not added; its original is removed. Copies that arrive while locked are ingested and removed at the next unlock (the older item is kept). Only same-size items are compared; hashes are kept encrypted in `hashes.xvi`, shared format with Android.
 - Closing the window hides to the tray and locks; the inbox keeps working. Exit from the tray menu. Optional *Start with Windows* (tray only).
 - Auto-lock after N idle minutes (not while a video plays) and on minimize.
 - Viewer: ←/→ previous/next photo or ±10 s in video, PgUp/PgDn previous/next, Space play/pause or next, ↑/↓ volume, F / double-click fullscreen, Esc close.

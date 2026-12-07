@@ -104,6 +104,43 @@ try
     try { using var ds = v.OpenRead(victim); ds.CopyTo(Stream.Null); Check(false, "tamper detected"); }
     catch (CryptographicException) { Check(true, "tamper detected"); }
 
+    // Duplicates
+    {
+        var dupData = RandomNumberGenerator.GetBytes(5000);
+        var same = new byte[5000]; dupData.CopyTo(same, 0); same[^1] ^= 1; // same size, different content
+        string F(string n, byte[] d) { var p = Path.Combine(inbox, n); File.WriteAllBytes(p, d); return p; }
+        int Count() => v.ListItems().Count;
+        var ingU = new Ingestor(v, null) { Hashes = Hashes.Load(v) };
+        Check(ingU.Hashes != null, "hash index loads when unlocked");
+        int n0 = Count();
+        var r1 = ingU.Ingest(F("a.mp4", dupData));
+        Check(r1.Error == null && !r1.Duplicate && Count() == n0 + 1, "first copy added");
+        var p2 = F("renamed.jpg", dupData);
+        var r2 = ingU.Ingest(p2);
+        Check(r2.Duplicate && r2.Id == r1.Id && !File.Exists(p2) && Count() == n0 + 1, "renamed copy skipped, original removed");
+        var r3 = ingU.Ingest(F("same-size.mp4", same));
+        Check(r3.Error == null && !r3.Duplicate && Count() == n0 + 2, "same size, other content added");
+
+        // A copy that arrives while locked is ingested, then removed on the next unlock.
+        v.Lock();
+        var ingL = new Ingestor(v, null);
+        Check(Hashes.Load(v) == null, "no hash index while locked");
+        var r4 = ingL.Ingest(F("while-locked.mp4", dupData));
+        Check(r4.Error == null && !r4.Duplicate, "locked: copy ingested");
+        v.Unlock(Pw);
+        var h = Hashes.Load(v)!;
+        var removed = h.RemoveDuplicates();
+        h.Save();
+        Check(removed.Count == 1 && removed[0] == r4.Id && File.Exists(v.MediaPath(r1.Id!)) && Count() == n0 + 2,
+            "unlock: newer duplicate removed, older kept");
+
+        // The saved index is read back; a file of a size not in the vault is never hashed.
+        var h2 = Hashes.Load(v)!;
+        Check(h2.FindDuplicate(5000, () => new MemoryStream(dupData)) == r1.Id, "index reloads and finds the copy");
+        bool opened = false;
+        Check(h2.FindDuplicate(4321, () => { opened = true; return new MemoryStream(); }) == null && !opened, "unique size: no hashing");
+    }
+
     // Password change
     v.ChangePassword("new");
     v.Lock();

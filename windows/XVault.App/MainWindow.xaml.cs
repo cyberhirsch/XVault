@@ -144,6 +144,12 @@ public partial class MainWindow : Window
         catch { }
     }
 
+    public void OnItemsRemoved(IReadOnlyCollection<string> ids)
+    {
+        foreach (var vm in _items.Where(i => ids.Contains(i.Id)).ToList()) _items.Remove(vm);
+        UpdateCount();
+    }
+
     public void OnLocked()
     {
         _thumbCts?.Cancel();
@@ -225,6 +231,7 @@ public partial class MainWindow : Window
             SetupPw1.Clear(); SetupPw2.Clear();
             Refresh();
             LoadItems();
+            A.OnUnlocked();
             SetStatus("Watching " + A.Settings.InboxPath);
         }
         catch (Exception ex) { SetupError.Text = ex.Message; }
@@ -256,6 +263,7 @@ public partial class MainWindow : Window
         _lastInput = DateTime.UtcNow;
         Refresh();
         LoadItems();
+        A.OnUnlocked();
     }
 
     void Lock_Click(object sender, RoutedEventArgs e) => A.Lock();

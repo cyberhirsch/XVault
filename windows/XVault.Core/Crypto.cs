@@ -9,7 +9,7 @@ public static class Fmt
 {
     public static readonly byte[] Magic = "XVB1"u8.ToArray();
     public const byte Version = 1;
-    public const byte KindMedia = 1, KindThumb = 2;
+    public const byte KindMedia = 1, KindThumb = 2, KindIndex = 3;
     public const int ChunkSize = 1 << 20;
     public const int TagLen = 16, NonceLen = 12, KeyLen = 32, PointLen = 65;
     public const int Pbkdf2Iterations = 600_000;

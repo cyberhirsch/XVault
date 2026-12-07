@@ -17,6 +17,7 @@ public partial class App : Application
     Forms.NotifyIcon? _tray;
     Thumbnailer? _thumbs;
     LibVLC? _vlc;
+    Ingestor? _ingestor;
 
     public Settings Settings { get; private set; } = new();
     public Vault? Vault { get; private set; }
@@ -92,7 +93,9 @@ public partial class App : Application
         Watcher = null;
         if (Vault == null) return;
         _thumbs ??= new Thumbnailer();
-        Watcher = new InboxWatcher(Settings.InboxPath, new Ingestor(Vault, _thumbs));
+        var keep = Vault.IsUnlocked ? _ingestor?.Hashes : null; // inbox moved while unlocked: keep the duplicate check
+        _ingestor = new Ingestor(Vault, _thumbs) { Hashes = keep };
+        Watcher = new InboxWatcher(Settings.InboxPath, _ingestor);
         Watcher.Ingested += r => { TestLog($"ingested {r.Source} -> {r.Id} err={r.Error}"); Dispatcher.BeginInvoke(() => OnIngested(r)); };
         Watcher.Status += s => { TestLog(s); Dispatcher.BeginInvoke(() => MainWin?.SetStatus(s)); };
         TestLog("watching " + Watcher.Inbox);
@@ -107,12 +110,34 @@ public partial class App : Application
             _tray?.ShowBalloonTip(4000, "XVault", $"Could not encrypt {name}: {r.Error}", Forms.ToolTipIcon.Warning);
             return;
         }
+        if (r.Duplicate) { MainWin.SetStatus($"{name} is already in the vault — original removed"); return; }
         MainWin.SetStatus($"Encrypted and moved {name}");
         MainWin.OnItemAdded(r.Id!);
     }
 
+    /// <summary>
+    /// After unlock: loads the duplicate index for the inbox and removes duplicates that came in while locked.
+    /// </summary>
+    public async void OnUnlocked()
+    {
+        var v = Vault; var ing = _ingestor;
+        if (v == null || ing == null) return;
+        var (h, removed) = await Task.Run(() =>
+        {
+            var h = Hashes.Load(v);
+            var removed = h?.RemoveDuplicates() ?? [];
+            try { h?.Save(); } catch { }
+            return (h, removed);
+        });
+        if (!v.IsUnlocked || v != Vault) return; // locked again meanwhile
+        ing.Hashes = h;
+        TestLog($"duplicate index loaded, removed {removed.Count}");
+        if (removed.Count > 0) { MainWin.OnItemsRemoved(removed); MainWin.SetStatus($"Removed {removed.Count} duplicate(s) that arrived while locked"); }
+    }
+
     public void Lock()
     {
+        if (_ingestor != null) _ingestor.Hashes = null;
         Vault?.Lock();
         MainWin?.OnLocked();
     }

@@ -19,7 +19,7 @@ A thief with the vault folder can add files but cannot read any.
   objects/<id>.xvm      encrypted media blob
   objects/<id>.xvt      encrypted JPEG thumbnail (optional, same id)
   likes.xvi             encrypted blob (kind 3): {"liked":["<id>",…]} (Android)
-  hashes.xvi            encrypted blob (kind 3): {"sha256":{"<id>":"<hex of plain content>"}} (Android, duplicate check; filled lazily)
+  hashes.xvi            encrypted blob (kind 3): {"sha256":{"<id>":"<hex of plain content>"}} (duplicate check, Windows and Android; filled lazily)
 ```
 
 `<id>` = 16 random bytes, lowercase hex (32 chars). Names, types and dates live only inside the encrypted blobs.

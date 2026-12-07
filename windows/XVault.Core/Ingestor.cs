@@ -36,15 +36,38 @@ public static class MediaTypes
     }
 }
 
-public sealed record IngestResult(string Source, string? Id, string? Error, bool Busy = false);
+/// <summary>Duplicate: the content was already in the vault (as <c>Id</c>); nothing was added and the original was removed.</summary>
+public sealed record IngestResult(string Source, string? Id, string? Error, bool Busy = false, bool Duplicate = false);
 
 public sealed class Ingestor(Vault vault, IThumbnailer? thumbs)
 {
+    /// <summary>Set while the vault is unlocked: enables the duplicate check. Null while locked.</summary>
+    public volatile Hashes? Hashes;
+
     /// <summary>Encrypts one file into the vault, verifies it, then deletes the original.</summary>
     public IngestResult Ingest(string path)
     {
         var kind = MediaTypes.Of(path);
         if (kind == null) return new IngestResult(path, null, "not a media file");
+        var hashes = Hashes;
+        if (hashes != null)
+        {
+            try
+            {
+                var dup = hashes.FindDuplicate(new FileInfo(path).Length, () =>
+                    new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None, 1 << 20, FileOptions.SequentialScan));
+                if (dup != null)
+                {
+                    File.Delete(path);
+                    return new IngestResult(path, dup, null, Duplicate: true);
+                }
+            }
+            catch (IOException e) when ((e.HResult & 0xFFFF) is 32 or 33)
+            {
+                return new IngestResult(path, null, e.Message, true); // still being written
+            }
+            catch { /* no check this time: ingest normally */ }
+        }
         var id = Convert.ToHexString(Crypto.Random(16)).ToLowerInvariant();
         var dst = vault.MediaPath(id);
         var tmp = dst + ".tmp";
@@ -73,6 +96,7 @@ public sealed class Ingestor(Vault vault, IThumbnailer? thumbs)
             if (!CryptographicOperations.FixedTimeEquals(check, hash))
                 throw new IOException("verification failed: encrypted copy does not match the original");
             File.Move(tmp, dst);
+            if (hashes != null) try { hashes.Added(id, meta.Size, hash, meta.Added); hashes.Save(); } catch { }
 
             try
             {
