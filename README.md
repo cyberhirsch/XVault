@@ -48,7 +48,7 @@ Signing: every build, local and CI, uses the same key, or Android refuses the up
 - Fingerprint/face unlock (offered after the first unlock, toggle in ⋮): the vault key is sealed by a hardware-keystore key that needs a strong biometric. Enrolling a new fingerprint turns it off; the password always works.
 - Screenshots and the recent-apps preview are blocked; the app locks when you leave it (toggle in ⋮).
 - Bottom bar: **Photos, Videos, Audio, Docs, Notes.** Inbox accepts audio (mp3, m4a, flac, wav, ogg, opus, …) and documents (pdf, txt, md, csv, json, docx, xlsx, pptx, odt, epub, …).
-- Photos and videos open in a full-screen feed: swipe up for the next, down for the previous; the next two videos are buffered in the background. Double-tap likes or unlikes (♥, stored encrypted in `likes.xvi`); *♡ All / ♥ Liked* in the top bar filters the gallery. Tap pauses a video.
+- Photos and videos open in a full-screen feed: swipe up for the next, down for the previous; the next two videos are buffered in the background. Double-tap or tap the heart to like or unlike (stored encrypted in `likes.xvi`); *♡ All / ♥ Liked* in the top bar filters the gallery. Tap pauses a video.
 - The app stays portrait. Landscape photos and videos are shown turned for holding the phone **turned left** (counter-clockwise); on those, swipe sideways — "up" as seen from that position.
 - Audio plays in the app. PDFs render page by page from memory (Android 11+). Text formats show as text. Word, Excel and similar have no in-app viewer: *Export decrypted copy* (long-press any tile) saves a plain copy to open elsewhere.
 - Notes: *+ Note* in Notes; saved encrypted. Tap to edit.

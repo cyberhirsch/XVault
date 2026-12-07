@@ -272,7 +272,11 @@ private fun FeedPage(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(item.meta.name, color = Color(0xDDFFFFFF), fontSize = 13.sp, maxLines = 1,
                         overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    Text(if (liked) "♥" else "♡", color = if (liked) Color(0xFFFF5A7A) else Color(0x99FFFFFF), fontSize = 24.sp)
+                    // Tap the heart to like or unlike (same as double-tapping the picture).
+                    Box(Modifier.size(48.dp).pointerInput(item.id) { detectTapGestures(onTap = { onToggleLike(); heart++ }) },
+                        contentAlignment = Alignment.Center) {
+                        Heart(liked, 28.dp, color = if (liked) LikeRed else Color(0xE6FFFFFF))
+                    }
                 }
                 if (player != null && scrub != null) ScrubBar(scrub, player.duration)
             }
@@ -290,7 +294,7 @@ private fun BigHeart(trigger: Int, liked: Boolean, modifier: Modifier) {
         show = true; delay(650); show = false
     }
     AnimatedVisibility(show, modifier, enter = scaleIn() + fadeIn(), exit = fadeOut()) {
-        Text(if (liked) "♥" else "♡", color = if (liked) Color(0xFFFF5A7A) else Color.White, fontSize = 110.sp)
+        Heart(liked, 120.dp)
     }
 }
 

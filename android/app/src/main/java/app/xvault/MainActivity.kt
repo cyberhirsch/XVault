@@ -405,7 +405,10 @@ private fun GalleryScreen(activity: MainActivity, version: Int) {
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Surface),
                 actions = {
                     if (feedSection) TextButton(onClick = { likedOnly = !likedOnly }) {
-                        Text(if (likedOnly) "♥ Liked" else "♡ All", color = if (likedOnly) Color(0xFFFF5A7A) else Dim)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Heart(likedOnly, 18.dp, color = if (likedOnly) LikeRed else Dim)
+                            Text(if (likedOnly) "  Liked" else "  All", color = if (likedOnly) LikeRed else Dim)
+                        }
                     }
                     TextButton(onClick = { AppState.lock() }) { Text("Lock") }
                     Box {
@@ -470,7 +473,7 @@ private fun GalleryScreen(activity: MainActivity, version: Int) {
             Box(Modifier.weight(1f)) {
                 when {
                     shown == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                    shown.isEmpty() -> Text(if (likedOnly && feedSection) "No liked items here yet. Double-tap in the viewer to like." else "Nothing here yet.",
+                    shown.isEmpty() -> Text(if (likedOnly && feedSection) "No liked items here yet. Double-tap a photo or video, or tap its heart, to like it." else "Nothing here yet.",
                         color = Dim, modifier = Modifier.align(Alignment.Center).padding(24.dp))
                     else -> LazyVerticalGrid(GridCells.Adaptive(112.dp), state = grids.getValue(filter), contentPadding = PaddingValues(4.dp)) {
                         items(shown, key = { it.id }) { item ->
@@ -599,7 +602,7 @@ private fun Tile(item: VaultItem, liked: Boolean, modifier: Modifier) {
         if (!visual) Text(item.meta.name, color = Color(0xFFDDDDDD), fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color(0xC0000000)).padding(5.dp))
         if (item.meta.isVideo) Text("▶", color = Accent, modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp))
-        if (liked) Text("♥", color = Color(0xFFFF5A7A), fontSize = 16.sp, modifier = Modifier.align(Alignment.TopEnd).padding(5.dp))
+        if (liked) Heart(true, 18.dp, Modifier.align(Alignment.TopEnd).padding(6.dp))
     }
 }
 
