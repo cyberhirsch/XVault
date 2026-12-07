@@ -41,6 +41,7 @@ Signing: every build, local and CI, uses the same key, or Android refuses the up
 
 - First start: password, then *Choose inbox folder*. Android does not allow `Download` itself: create a subfolder in the picker (e.g. `Download/XVault Inbox`). Android only allows deleting the originals in a folder you grant this way.
 - The inbox is checked only while the vault is unlocked: on unlock and every 20 s while the app is open (*⋮ → Check inbox now* forces it). A run that has started keeps going, with a notification, until the inbox is empty, even if you lock or leave the app.
+- Duplicates: a file whose content is already in the vault (same SHA-256, any name) is not added again; its original is removed. Only same-size items are compared, so this costs nothing for unique files. The hashes are kept encrypted in `hashes.xvi`.
 - **+ Add** (or *⋮ → Add files…*) picks any files from the phone; they are encrypted like inbox files and the originals deleted where the source allows it (otherwise XVault says so).
 - Feed: swipe along the media to page, across it to scrub a video; the timeline shows only while scrubbing.
 - Fingerprint/face unlock (offered after the first unlock, toggle in ⋮): the vault key is sealed by a hardware-keystore key that needs a strong biometric. Enrolling a new fingerprint turns it off; the password always works.

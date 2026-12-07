@@ -116,7 +116,19 @@ object Ingest {
         if (AppState.inboxUri != null && inboxRoot(ctx) == null)
             AppState.status.value = "Inbox folder is no longer accessible — choose it again."
         val failed = HashSet<Uri>()
-        var added = 0; var kept = 0; var waitRounds = 0
+        var added = 0; var kept = 0; var dups = 0; var waitRounds = 0
+        val hashes = Hashes.load(vault)
+        /** Moves one file in, or, if the vault already has the same content, just removes the original. */
+        fun take(doc: DocumentFile, mustDelete: Boolean): Outcome {
+            val size = doc.length() // read before the original is deleted
+            val dup = runCatching { hashes?.findDuplicate(size) { ctx.contentResolver.openInputStream(doc.uri)!! } }.getOrNull()
+            if (dup != null) {
+                val deleted = runCatching { doc.delete() }.getOrDefault(false)
+                return if (!deleted && mustDelete) Outcome("already in the vault, but the original could not be deleted", true)
+                       else Outcome(null, !deleted, duplicate = true)
+            }
+            return ingestOne(ctx, vault, doc, mustDelete).also { r -> if (r.id != null) hashes?.added(r.id, size, r.sha256!!) }
+        }
         var lastBump = System.currentTimeMillis()
         fun progress(left: Int) {
             val msg = "Encrypting: $added done, $left left"
@@ -132,8 +144,8 @@ object Ingest {
             for ((i, uri) in picked.withIndex()) {
                 progress(picked.size - i)
                 val doc = DocumentFile.fromSingleUri(ctx, uri)
-                val r = if (doc == null || !doc.exists()) Outcome("the file is gone", false) else ingestOne(ctx, vault, doc, mustDelete = false)
-                if (r.error == null) { added++; if (r.originalKept) kept++ } else { failed += uri; fail(doc?.name, r.error) }
+                val r = if (doc == null || !doc.exists()) Outcome("the file is gone", false) else take(doc, mustDelete = false)
+                if (r.error == null) { if (r.duplicate) dups++ else added++; if (r.originalKept) kept++ } else { failed += uri; fail(doc?.name, r.error) }
                 AppState.removePendingImport(uri)
                 runCatching { ctx.contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
                 runCatching { ctx.contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
@@ -153,8 +165,8 @@ object Ingest {
             for ((i, doc) in now.withIndex()) {
                 if (sizes[doc.uri] != (doc.length() to doc.lastModified())) continue
                 progress(now.size - i)
-                val r = ingestOne(ctx, vault, doc, mustDelete = true)
-                if (r.error == null) { added++; progressed = true } else { failed += doc.uri; fail(doc.name, r.error) }
+                val r = take(doc, mustDelete = true)
+                if (r.error == null) { if (r.duplicate) dups++ else added++; progressed = true } else { failed += doc.uri; fail(doc.name, r.error) }
             }
             removeEmptyDirs(root, isRoot = true)
             if (progressed) waitRounds = 0 else if (++waitRounds > MAX_WAIT_ROUNDS) {
@@ -162,10 +174,14 @@ object Ingest {
                 break
             }
         }
-        if (added > 0) {
-            AppState.status.value = "Encrypted $added file(s) into the vault" +
-                (if (kept > 0) ". $kept original(s) could not be removed — delete them yourself." else "") +
-                (if (failed.isNotEmpty()) " ${failed.size} failed." else "")
+        runCatching { hashes?.save() }
+        if (added > 0 || dups > 0) {
+            AppState.status.value = listOfNotNull(
+                if (added > 0) "Encrypted $added file(s) into the vault." else null,
+                if (dups > 0) "Skipped $dups duplicate(s) already in the vault; their originals were removed." else null,
+                if (kept > 0) "$kept original(s) could not be removed — delete them yourself." else null,
+                if (failed.isNotEmpty()) "${failed.size} failed." else null,
+            ).joinToString(" ")
         } else if (failed.isEmpty() && AppState.status.value.startsWith("Encrypting")) AppState.status.value = ""
         AppState.bump()
     }
@@ -185,7 +201,8 @@ object Ingest {
         if (!isRoot && dir.listFiles().isEmpty()) dir.delete()
     }
 
-    class Outcome(val error: String?, val originalKept: Boolean)
+    class Outcome(val error: String?, val originalKept: Boolean, val duplicate: Boolean = false,
+                  val id: String? = null, val sha256: ByteArray? = null)
 
     /**
      * Encrypts one file. The original is deleted only after the vault copy is verified. With [mustDelete] a
@@ -220,8 +237,8 @@ object Ingest {
             } catch (_: Exception) { /* optional */ }
 
             val deleted = runCatching { doc.delete() }.getOrDefault(false)
-            if (!deleted && mustDelete) return Outcome("encrypted, but the original could not be deleted", true)
-            return Outcome(null, !deleted)
+            if (!deleted && mustDelete) return Outcome("encrypted, but the original could not be deleted", true, id = id, sha256 = res.plainHash)
+            return Outcome(null, !deleted, id = id, sha256 = res.plainHash)
         } catch (e: Exception) {
             tmp.delete()
             return Outcome(e.message ?: e.javaClass.simpleName, false)
