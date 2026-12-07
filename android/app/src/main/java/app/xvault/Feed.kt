@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -120,6 +121,7 @@ fun Feed(items: List<VaultItem>, start: Int, onClose: (Int) -> Unit) {
     var mode by remember { mutableIntStateOf(0) }
     /** Scrub position 0..1 while scrubbing, else null. */
     var scrub by remember { mutableStateOf<Float?>(null) }
+    val velocity = remember { VelocityTracker() }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
         val w = constraints.maxWidth.toFloat()
@@ -137,10 +139,15 @@ fun Feed(items: List<VaultItem>, start: Int, onClose: (Int) -> Unit) {
         }
 
         Box(Modifier.fillMaxSize().pointerInput(index, sideways) {
+            // Distance of this gesture towards "next", kept here synchronously: drag.value is updated in
+            // coroutines and can still lag behind at release after a quick flick.
+            var moved = 0f
+            var startedAt = 0L
             detectDragGestures(
-                onDragStart = { mode = 0 },
+                onDragStart = { mode = 0; moved = 0f; startedAt = android.os.SystemClock.uptimeMillis(); velocity.resetTracking() },
                 onDrag = { change, amount ->
                     change.consume()
+                    velocity.addPosition(change.uptimeMillis, change.position)
                     val delta = if (sideways) amount.x else amount.y
                     // Across the paging direction = along the video's own horizontal axis (screen down when turned).
                     val across = if (sideways) amount.y else amount.x
@@ -160,7 +167,8 @@ fun Feed(items: List<VaultItem>, start: Int, onClose: (Int) -> Unit) {
                         p.seekTo((f * p.duration).toLong())
                         return@detectDragGestures
                     }
-                    var next = drag.value + delta
+                    moved += delta
+                    var next = moved
                     // No rubber band past either end.
                     if (index == 0 && progress(next) < 0) next = 0f
                     if (index == items.lastIndex && progress(next) > 0) next = 0f
@@ -168,14 +176,21 @@ fun Feed(items: List<VaultItem>, start: Int, onClose: (Int) -> Unit) {
                 },
                 onDragEnd = {
                     if (mode == 2) { endScrub(); return@detectDragGestures }
+                    // A short flick is enough: page on speed (> ~250 dp/s) or after 6 % of the screen.
+                    // Tracker speed at release, or the average speed of the whole gesture if the tracker got too few samples.
+                    val tracked = velocity.calculateVelocity().let { if (sideways) it.x else it.y }
+                    val avg = moved * 1000f / max(1L, android.os.SystemClock.uptimeMillis() - startedAt)
+                    val v = if (abs(tracked) >= abs(avg)) tracked else avg
+                    val flick = 250.dp.toPx()
+                    val p = progress(moved)
+                    val pv = progress(v)
                     scope.launch {
-                        val p = progress(drag.value)
                         when {
-                            p > len * 0.15f && index < items.lastIndex -> {
+                            (p > len * 0.06f || (pv > flick && p > 0)) && index < items.lastIndex -> {
                                 drag.animateTo(if (sideways) len else -len, tween(180))
                                 index++; drag.snapTo(0f)
                             }
-                            p < -len * 0.15f && index > 0 -> {
+                            (p < -len * 0.06f || (pv < -flick && p < 0)) && index > 0 -> {
                                 drag.animateTo(if (sideways) -len else len, tween(180))
                                 index--; drag.snapTo(0f)
                             }
