@@ -41,7 +41,10 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -283,6 +286,8 @@ private fun GalleryScreen(activity: MainActivity, version: Int) {
     var items by remember { mutableStateOf<List<VaultItem>?>(null) }
     var filter by rememberSaveable { mutableStateOf(Filter.Videos) }
     var likedOnly by rememberSaveable { mutableStateOf(false) }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
     var viewing by remember { mutableStateOf<Int?>(null) }
     var feedAt by remember { mutableStateOf<Int?>(null) }
     val likes by Likes.liked.collectAsState()
@@ -368,7 +373,9 @@ private fun GalleryScreen(activity: MainActivity, version: Int) {
     fun pickFiles() { activity.pickingFolder = true; addFiles.launch(arrayOf("*/*")) }
 
     val feedSection = filter == Filter.Photos || filter == Filter.Videos
-    val shown = items?.filter { it.meta.type == filter.type && (!feedSection || !likedOnly || it.id in likes) }
+    val q = query.trim()
+    fun nameOk(it: VaultItem) = q.isEmpty() || it.meta.name.contains(q, ignoreCase = true)
+    val shown = items?.filter { it.meta.type == filter.type && nameOk(it) && (!feedSection || !likedOnly || it.id in likes) }
 
     if (newNote || editingNote != null) {
         NoteEditor(editingNote) { newNote = false; editingNote = null }
@@ -390,6 +397,11 @@ private fun GalleryScreen(activity: MainActivity, version: Int) {
         }
     }
 
+    BackHandler(searching) { searching = false; query = "" }
+    val searchFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(searching) { if (searching) runCatching { searchFocus.requestFocus() } }
+
     Scaffold(
         containerColor = Bg,
         floatingActionButton = {
@@ -404,6 +416,9 @@ private fun GalleryScreen(activity: MainActivity, version: Int) {
                 title = { Text(filter.label) },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Surface),
                 actions = {
+                    TextButton(onClick = { if (searching) { searching = false; query = "" } else searching = true }) {
+                        Text(if (searching) "✕" else "⌕", fontSize = 20.sp, color = if (q.isNotEmpty()) Accent else Dim)
+                    }
                     if (feedSection) TextButton(onClick = { likedOnly = !likedOnly }) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Heart(likedOnly, 18.dp, color = if (likedOnly) LikeRed else Dim)
@@ -446,7 +461,7 @@ private fun GalleryScreen(activity: MainActivity, version: Int) {
         bottomBar = {
             NavigationBar(containerColor = Surface) {
                 Filter.entries.forEach { f ->
-                    val n = items?.count { it.meta.type == f.type } ?: 0
+                    val n = items?.count { it.meta.type == f.type && nameOk(it) } ?: 0
                     NavigationBarItem(
                         selected = filter == f,
                         onClick = { filter = f },
@@ -458,6 +473,12 @@ private fun GalleryScreen(activity: MainActivity, version: Int) {
         },
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
+            if (searching) OutlinedTextField(query, { query = it }, singleLine = true,
+                placeholder = { Text("Filter by name") },
+                trailingIcon = { if (query.isNotEmpty()) TextButton(onClick = { query = "" }) { Text("Clear") } },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp).focusRequester(searchFocus))
             if (inbox == null) {
                 Card(Modifier.fillMaxWidth().padding(10.dp), colors = CardDefaults.cardColors(containerColor = Surface)) {
                     Column(Modifier.padding(14.dp)) {
@@ -473,7 +494,7 @@ private fun GalleryScreen(activity: MainActivity, version: Int) {
             Box(Modifier.weight(1f)) {
                 when {
                     shown == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                    shown.isEmpty() -> Text(if (likedOnly && feedSection) "No liked items here yet. Double-tap a photo or video, or tap its heart, to like it." else "Nothing here yet.",
+                    shown.isEmpty() -> Text(if (q.isNotEmpty()) "No ${filter.label.lowercase()} with \"$q\" in the name." else if (likedOnly && feedSection) "No liked items here yet. Double-tap a photo or video, or tap its heart, to like it." else "Nothing here yet.",
                         color = Dim, modifier = Modifier.align(Alignment.Center).padding(24.dp))
                     else -> LazyVerticalGrid(GridCells.Adaptive(112.dp), state = grids.getValue(filter), contentPadding = PaddingValues(4.dp)) {
                         items(shown, key = { it.id }) { item ->
